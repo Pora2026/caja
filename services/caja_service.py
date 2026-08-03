@@ -20,6 +20,11 @@ def cash_bruto(s, shift_close_model, cash_final: Optional[int] = None) -> int:
     return retirado + int(cash_final or 0)
 
 
+def cash_neto(s) -> int:
+    """Efectivo retirado menos la caja inicial del turno."""
+    return int(getattr(s, "sales_cash", 0) or 0) - int(getattr(s, "opening_cash", 0) or 0)
+
+
 def calc_ingreso_bruto(s, egresos: int, shift_close_model, cash_final: Optional[int] = None) -> int:
     return (
         cash_bruto(s, shift_close_model, cash_final)

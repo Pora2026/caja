@@ -9,6 +9,15 @@ from datetime import date, datetime, timedelta, UTC
 from typing import Optional, Tuple
 
 from services.backup_service import perform_backup
+from services.caja_service import (
+    expenses_total as caja_expenses_total,
+    cash_final_value as caja_cash_final_value,
+    cash_bruto as caja_cash_bruto,
+    cash_neto as caja_cash_neto,
+    calc_ingreso_bruto as caja_calc_ingreso_bruto,
+    calc_ingreso_neto as caja_calc_ingreso_neto,
+    calc_ending_calc as caja_calc_ending_calc,
+)
 
 from flask import (
     Flask, request, redirect, url_for, render_template_string,
@@ -863,64 +872,49 @@ def extract_consumptions_and_clean_notes(notes: str, max_items: int = 5):
 # ==============================
 # CAJA UTILS
 # ==============================
+# Wrappers de compatibilidad: app.py conserva las firmas públicas actuales,
+# pero la lógica financiera vive en services/caja_service.py.
 def expenses_total(shift_id: int) -> int:
-    return sum(e.amount for e in CashExpense.query.filter_by(shift_id=shift_id).all())
+    return caja_expenses_total(shift_id, CashExpense)
 
 
 def cash_final_value(s: Shift) -> int:
-    """Caja final (efectivo que queda en la caja) guardada en el cierre.
-    - Para turnos OPEN (aun sin cierre), devuelve 0.
-    """
-    try:
-        sid = getattr(s, "id", None)
-        if not sid:
-            return 0
-        c = ShiftClose.query.filter_by(shift_id=sid).first()
-        return int(c.ending_cash or 0) if c else 0
-    except Exception:
-        return 0
+    return caja_cash_final_value(s, ShiftClose)
+
 
 def cash_bruto(s: Shift, cash_final: Optional[int] = None) -> int:
-    """Efectivo bruto = Retirado (efectivo total) + Caja final."""
-    retirado = int(s.sales_cash or 0)
-    if cash_final is None:
-        cash_final = cash_final_value(s)
-    return retirado + int(cash_final or 0)
+    return caja_cash_bruto(s, ShiftClose, cash_final=cash_final)
+
 
 def cash_neto(s: Shift) -> int:
-    """Efectivo neto = Retirado - Caja inicial.
-    Nota: puede ser negativo si Retirado < Caja inicial (ej: faltante / error de carga).
-    """
-    return int(s.sales_cash or 0) - int(s.opening_cash or 0)
+    return caja_cash_neto(s)
+
 
 def calc_ingreso_bruto(s: Shift, egresos: int, cash_final: Optional[int] = None) -> int:
-    """Ingreso total (bruto) =
-       (Efectivo bruto + MP + PedidosYa + Rappi) + Egresos
-       donde Efectivo bruto = Retirado + Caja final.
-    """
-    return (
-        cash_bruto(s, cash_final=cash_final) +
-        int(s.sales_mp or 0) +
-        int(getattr(s, "sales_pya", 0) or 0) +
-        int(getattr(s, "sales_rappi", 0) or 0) +
-        int(egresos or 0)
+    return caja_calc_ingreso_bruto(
+        s,
+        egresos,
+        ShiftClose,
+        cash_final=cash_final,
     )
 
-def calc_ingreso_neto(s: Shift, egresos: Optional[int] = None, cash_final: Optional[int] = None) -> int:
-    """Ingreso neto = Ingreso total (bruto) - Egresos total."""
-    if egresos is None:
-        try:
-            egresos = expenses_total(int(s.id))
-        except Exception:
-            egresos = 0
-    return calc_ingreso_bruto(s, int(egresos or 0), cash_final=cash_final) - int(egresos or 0)
+
+def calc_ingreso_neto(
+    s: Shift,
+    egresos: Optional[int] = None,
+    cash_final: Optional[int] = None,
+) -> int:
+    return caja_calc_ingreso_neto(
+        s,
+        ShiftClose,
+        CashExpense,
+        egresos=egresos,
+        cash_final=cash_final,
+    )
+
 
 def calc_ending_calc(cash_final: int, withdrawn: int) -> int:
-    """Compatibilidad legacy.
-    Antes: caja final teorica = efectivo bruto - retirado.
-    Ahora: la Caja final se carga manualmente, por lo que la 'teorica' coincide con la real.
-    """
-    return int(cash_final or 0)
+    return caja_calc_ending_calc(cash_final, withdrawn)
 
 
 def prev_turn_of(day_obj: date, turn_code: str):
