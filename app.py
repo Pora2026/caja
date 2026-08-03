@@ -18,6 +18,12 @@ from services.caja_service import (
     calc_ingreso_neto as caja_calc_ingreso_neto,
     calc_ending_calc as caja_calc_ending_calc,
 )
+from services.caja_flow_service import (
+    prev_turn_of as caja_prev_turn_of,
+    get_locked_opening_cash as caja_get_locked_opening_cash,
+    is_placeholder_shift as caja_is_placeholder_shift,
+    get_caja_summary as caja_get_caja_summary,
+)
 
 from flask import (
     Flask, request, redirect, url_for, render_template_string,
@@ -918,26 +924,15 @@ def calc_ending_calc(cash_final: int, withdrawn: int) -> int:
 
 
 def prev_turn_of(day_obj: date, turn_code: str):
-    if turn_code == "AFTERNOON":
-        return day_obj, "MORNING"
-    return day_obj - timedelta(days=1), "AFTERNOON"
+    return caja_prev_turn_of(day_obj, turn_code)
 
 def get_locked_opening_cash(day_obj: date, turn_code: str):
-    pday, pturn = prev_turn_of(day_obj, turn_code)
-    prev_shift = Shift.query.filter_by(day=pday, turn=pturn).first()
-    if not prev_shift or prev_shift.status != "CLOSED":
-        return None
-    close_row = ShiftClose.query.filter_by(shift_id=prev_shift.id).first()
-    if not close_row:
-        return None
-
-    ec = int(close_row.ending_calc or 0)
-    if ec != 0:
-        return ec
-    er = int(close_row.ending_cash or 0)
-    if er != 0:
-        return er
-    return 0
+    return caja_get_locked_opening_cash(
+        day_obj,
+        turn_code,
+        Shift,
+        ShiftClose,
+    )
 
 def can_edit_close(u: User, close_row: ShiftClose) -> bool:
     """Permite re-ediciones del cierre (admin y no-admin).
@@ -2169,53 +2164,31 @@ def m_adv_history():
 # =====================  CAJA (UI)  ===========================
 # ============================================================
 
-def get_caja_summary(limit=200, start: Optional[date]=None, end: Optional[date]=None,
-                     turn: str="ALL", responsible: str="ALL"):
-    rows = []
-    q = (
-        db.session.query(Shift, ShiftClose)
-        .join(ShiftClose, ShiftClose.shift_id == Shift.id)
-        .filter(Shift.status == "CLOSED")
+def get_caja_summary(
+    limit=200,
+    start: Optional[date] = None,
+    end: Optional[date] = None,
+    turn: str = "ALL",
+    responsible: str = "ALL",
+):
+    return caja_get_caja_summary(
+        db,
+        Shift,
+        ShiftClose,
+        CashExpense,
+        limit=limit,
+        start=start,
+        end=end,
+        turn=turn,
+        responsible=responsible,
+        weekday_es=weekday_es,
+        responsible_name=responsible_name,
+        turn_names=TURN_NAMES,
+        expenses_total=caja_expenses_total,
+        calc_ingreso_bruto=caja_calc_ingreso_bruto,
+        calc_ingreso_neto=caja_calc_ingreso_neto,
+        cash_bruto=caja_cash_bruto,
     )
-    if start:
-        q = q.filter(Shift.day >= start)
-    if end:
-        q = q.filter(Shift.day <= end)
-    if turn and turn != "ALL":
-        q = q.filter(Shift.turn == turn)
-    if responsible and responsible != "ALL":
-        q = q.filter(Shift.responsible == responsible)
-
-    q = q.order_by(Shift.day.desc(), Shift.turn.asc()).limit(limit).all()
-
-    for s, c in q:
-        exp = expenses_total(s.id)
-        cash_final = int(c.ending_cash or 0)
-        bruto = calc_ingreso_bruto(s, exp, cash_final=cash_final)
-        neto = calc_ingreso_neto(s, egresos=exp, cash_final=cash_final)
-
-        rows.append({
-            "day": s.day.isoformat(),
-            "weekday": weekday_es(s.day),
-            "turn_code": s.turn,
-            "turn_name": TURN_NAMES.get(s.turn, s.turn),
-            "responsible": responsible_name(s.responsible),
-            "opening_cash": int(s.opening_cash or 0),
-            "retirado": int(s.sales_cash or 0),
-            "cash_final": cash_final,
-            "sales_cash": int(cash_bruto(s, cash_final=cash_final)),
-            "sales_mp": int(s.sales_mp or 0),
-            "sales_pya": int(getattr(s, "sales_pya", 0) or 0),
-            "sales_rappi": int(getattr(s, "sales_rappi", 0) or 0),
-            "ventas_bruto": int(bruto),
-            "ventas_neto": int(neto),
-            "expenses": int(exp),
-            "withdrawn": int(s.sales_cash or 0),
-            "ending_real": int(c.ending_cash or 0),
-            "difference": int(c.difference or 0),
-            "close_ok": int(c.close_ok or 1),
-        })
-    return rows
 
 CAJA_INDEX_HTML = """
 <!doctype html>
@@ -3247,46 +3220,7 @@ EDIT_ALL_HTML = """
 
 
 def is_placeholder_shift(s: "Shift") -> bool:
-    """Devuelve True si el turno existe en BD pero en la practica esta 'vacio'
-    (tipico de importaciones/placeholder): todo en 0, sin egresos, y (si existe) cierre vacio.
-    En ese caso, en el panel principal lo tratamos como NO ABIERTO para mostrar el boton 'Abrir'.
-    """
-    if not s:
-        return True
-
-    # Solo consideramos placeholder a turnos CERRADOS en cero (evita ocultar un turno abierto recien iniciado).
-    if (s.status or "").upper() != "CLOSED":
-        return False
-
-    nums = [
-        int(s.opening_cash or 0),
-        int(s.sales_cash or 0),
-        int(s.sales_mp or 0),
-        int(s.sales_pya or 0),
-        int(s.sales_rappi or 0),
-        int(getattr(s, "sales_apps", 0) or 0),
-    ]
-    if any(v != 0 for v in nums):
-        return False
-
-    # Si tiene egresos, NO es placeholder
-    if CashExpense.query.filter_by(shift_id=s.id).first():
-        return False
-
-    c = ShiftClose.query.filter_by(shift_id=s.id).first()
-    if c:
-        close_nums = [
-            int(c.withdrawn_cash or 0),
-            int(c.ending_calc or 0),
-            int(c.ending_cash or 0),
-            int(c.difference or 0),
-        ]
-        if any(v != 0 for v in close_nums):
-            return False
-        if (c.note or "").strip():
-            return False
-
-    return True
+    return caja_is_placeholder_shift(s, CashExpense, ShiftClose)
 
 
 @app.route("/caja")
