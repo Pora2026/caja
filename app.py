@@ -1,8 +1,5 @@
 import os
-import sys
 import json
-from dotenv import load_dotenv
-load_dotenv()  # lee .env local si existe
 from functools import wraps
 from io import BytesIO
 from datetime import date, datetime, timedelta, UTC
@@ -36,6 +33,7 @@ from flask import (
     send_file, send_from_directory, session, abort
 )
 
+from config import configure_app, resource_path
 from extensions import db
 from models import (
     User,
@@ -70,88 +68,34 @@ from googleapiclient.discovery import build
 from googleapiclient.http import MediaFileUpload
 
 # ==============================
-# FIX STATIC + APP + DB
+# CREACION CENTRAL DE LA APLICACION
 # ==============================
-def resource_path(relative_path: str) -> str:
-    if getattr(sys, "frozen", False):
-        return os.path.join(sys._MEIPASS, relative_path)
-    base_dir = os.path.dirname(os.path.abspath(__file__))
-    return os.path.join(base_dir, relative_path)
+def create_app() -> Flask:
+    """Crea y configura la aplicación Flask.
+
+    app.py permanece como punto central de ensamblaje. Los módulos externos
+    aportan configuración, modelos, servicios y, en los próximos pasos,
+    Blueprints que serán registrados desde esta función.
+    """
+    flask_app = Flask(
+        __name__,
+        static_folder=resource_path("static"),
+        static_url_path="/static",
+    )
+    configure_app(flask_app)
+    db.init_app(flask_app)
+    return flask_app
 
 
-STATIC_DIR = resource_path("static")
+# Compatibilidad con ejecución local y WSGI/Render: ambos siguen usando app:app.
+app = create_app()
+DB_PATH = app.config["DB_PATH"]
 
-app = Flask(
-    __name__,
-    static_folder=STATIC_DIR,
-    static_url_path="/static"
-)
-#  favicon (evita error al pedir /favicon.ico)
+
+# Favicon (evita error al pedir /favicon.ico)
 @app.route("/favicon.ico")
 def favicon():
     return send_from_directory(os.path.join(app.static_folder, "img"), "favicon.ico")
-
-# ==============================
-# DB + SECRET (local .env / Render / exe)
-# ==============================
-
-# 1) SECRET_KEY desde env (Render o .env local)
-app.config["SECRET_KEY"] = os.getenv("SECRET_KEY", "dev-local-caja")
-
-# 2) Si existe DATABASE_URL => usarla (Render / .env)
-db_url = os.getenv("DATABASE_URL")
-
-if db_url:
-    if db_url.startswith("postgres://"):
-        db_url = db_url.replace("postgres://", "postgresql://", 1)
-
-    #  Si es SQLite, convertir a ruta absoluta segura
-    if db_url.lower().startswith("sqlite:///"):
-        rel_path = db_url.replace("sqlite:///", "", 1)
-        base_dir = os.path.dirname(os.path.abspath(__file__))
-        abs_path = os.path.join(base_dir, rel_path)
-        os.makedirs(os.path.dirname(abs_path), exist_ok=True)
-
-        app.config["SQLALCHEMY_DATABASE_URI"] = f"sqlite:///{abs_path}"
-        DB_PATH = abs_path
-    else:
-        app.config["SQLALCHEMY_DATABASE_URI"] = db_url
-        DB_PATH = db_url
-else:
-    # 3) Si NO hay DATABASE_URL:
-    if getattr(sys, "frozen", False):
-        def get_programdata_dir(app_name: str) -> str:
-            base = os.environ.get("PROGRAMDATA", r"C:\ProgramData")
-            path = os.path.join(base, app_name)
-            os.makedirs(path, exist_ok=True)
-            return path
-
-        DATA_DIR = get_programdata_dir("PORA")
-        INSTANCE_DIR = os.path.join(DATA_DIR, "instance")
-        os.makedirs(INSTANCE_DIR, exist_ok=True)
-        DB_FILE = os.path.join(INSTANCE_DIR, "caja.db")
-
-        app.config["SQLALCHEMY_DATABASE_URI"] = f"sqlite:///{DB_FILE}"
-        DB_PATH = DB_FILE
-    else:
-        base_dir = os.path.dirname(os.path.abspath(__file__))
-        instance_dir = os.path.join(base_dir, "instance")
-        os.makedirs(instance_dir, exist_ok=True)
-        DB_FILE = os.path.join(instance_dir, "caja.db")
-
-        app.config["SQLALCHEMY_DATABASE_URI"] = f"sqlite:///{DB_FILE}"
-        DB_PATH = DB_FILE
-
-app.config["SQLALCHEMY_TRACK_MODIFICATIONS"] = False
-
-#  Forzar schema por defecto en Postgres (evita "no schema selected")
-uri = (app.config.get("SQLALCHEMY_DATABASE_URI") or "").lower()
-if uri.startswith("postgresql://"):
-    app.config["SQLALCHEMY_ENGINE_OPTIONS"] = {
-        "connect_args": {"options": "-c search_path=caja"}
-    }
-    
-db.init_app(app)
 
 
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
@@ -292,11 +236,6 @@ def seed_users():
 def init_db():
     return database_init_db(app, EMPLOYEES, ADMINS)
 
-
-# Mantiene el comportamiento actual: al ejecutar ``python app.py`` se
-# inicializa la base antes de levantar el servidor de desarrollo.
-if __name__ == "__main__":
-    init_db()
 
 # ==============================
 # AUTH
@@ -5220,8 +5159,8 @@ def import_asistencia_json():
 # MAIN
 # ==============================
 if __name__ == "__main__":
-    # En local (python app.py) si usamos app.run.
-    # En Render esto NO corre (porque Render usa gunicorn).
+    # app.py sigue siendo el punto de entrada central.
+    init_db()
     port = int(os.getenv("PORT", "5050"))
     app.run(host="127.0.0.1", port=port, debug=False)
     
