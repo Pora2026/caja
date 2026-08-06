@@ -37,6 +37,18 @@ from flask import (
 )
 
 from extensions import db
+from models import (
+    User,
+    Shift,
+    CashExpense,
+    ShiftClose,
+    Attendance,
+    AttendanceConsumption,
+    RotationConfig,
+    Vacation,
+    CalendarDay,
+    AdvanceRequest,
+)
 from sqlalchemy.exc import IntegrityError
 from werkzeug.security import generate_password_hash, check_password_hash
 
@@ -232,131 +244,7 @@ NOVELTY_ITEMS = [
 # ==============================
 # MODELOS
 # ==============================
-class User(db.Model):
-    id = db.Column(db.Integer, primary_key=True)
-    username = db.Column(db.String(50), unique=True, nullable=False)
-    password_hash = db.Column(db.String(255), nullable=True)
-    role = db.Column(db.String(10), default="user")  # admin / user
-    is_active = db.Column(db.Integer, default=1)
-
-    # ===== Mobile PIN (PORA Mobile) =====
-    # Guardamos hash (para validar) + fingerprint deterministico (para buscar y garantizar unicidad).
-    mobile_pin_hash = db.Column(db.String(255), nullable=True)
-    mobile_pin_fingerprint = db.Column(db.String(64), unique=True, nullable=True)
-    mobile_pin_attempts = db.Column(db.Integer, default=0)
-    mobile_pin_locked_until = db.Column(db.DateTime, nullable=True)
-
-
-class Shift(db.Model):
-    id = db.Column(db.Integer, primary_key=True)
-    day = db.Column(db.Date, nullable=False)
-    turn = db.Column(db.String(10), nullable=False)  # MORNING / AFTERNOON
-    responsible = db.Column(db.String(50), nullable=False)
-
-    opening_cash = db.Column(db.Integer, nullable=False)
-
-    sales_cash = db.Column(db.Integer, default=0)   # en tu operacion: efectivo NETO (ya desconto gastos)
-    sales_mp = db.Column(db.Integer, default=0)
-    sales_pya = db.Column(db.Integer, default=0)
-    sales_rappi = db.Column(db.Integer, default=0)
-    sales_apps = db.Column(db.Integer, default=0)  # legacy
-
-    # Draft persistente de la calculadora de delivery
-    delivery_data_json = db.Column(db.Text)
-    hour_shift = db.Column(db.String(10))
-    hour_in = db.Column(db.String(5))
-    hour_out = db.Column(db.String(5))
-
-    status = db.Column(db.String(10), default="OPEN")  # OPEN / CLOSED
-    closed_at = db.Column(db.DateTime)
-
-    __table_args__ = (db.UniqueConstraint("day", "turn", name="uq_day_turn"),)
-
-class CashExpense(db.Model):
-    id = db.Column(db.Integer, primary_key=True)
-    shift_id = db.Column(db.Integer, db.ForeignKey("shift.id"), nullable=False)
-    category = db.Column(db.String(50), nullable=False)
-    amount = db.Column(db.Integer, nullable=False)
-    note = db.Column(db.String(200))
-    created_at = db.Column(db.DateTime, default=datetime.utcnow)
-
-class ShiftClose(db.Model):
-    id = db.Column(db.Integer, primary_key=True)
-    shift_id = db.Column(db.Integer, db.ForeignKey("shift.id"), unique=True)
-
-    withdrawn_cash = db.Column(db.Integer, nullable=False)  # regla import: retirado = sales_cash
-    ending_calc = db.Column(db.Integer, nullable=False, default=0)
-    ending_cash = db.Column(db.Integer, nullable=False)
-    difference = db.Column(db.Integer, nullable=False)
-
-    note = db.Column(db.String(200))
-    created_at = db.Column(db.DateTime, default=datetime.utcnow)
-
-    close_ok = db.Column(db.Integer, default=1)
-
-    edited_by = db.Column(db.String(50))
-    edited_at = db.Column(db.DateTime)
-    edit_reason = db.Column(db.String(200))
-    edit_count = db.Column(db.Integer, default=0)
-
-class Attendance(db.Model):
-    id = db.Column(db.Integer, primary_key=True)
-    day = db.Column(db.Date, nullable=False)
-    employee = db.Column(db.String(50), nullable=False)
-
-    group_code = db.Column(db.String(1))       # A / B sugerido
-    mode = db.Column(db.String(10), default="AUTO")  # AUTO / MANUAL
-
-    morning_in = db.Column(db.String(5))
-    morning_out = db.Column(db.String(5))
-    afternoon_in = db.Column(db.String(5))
-    afternoon_out = db.Column(db.String(5))
-
-    novelty = db.Column(db.String(40))         # una sola columna
-    novelty_minutes = db.Column(db.Integer)    # RP min; Enfermedad se guarda en min internos
-    notes = db.Column(db.String(200))
-
-    __table_args__ = (db.UniqueConstraint("day", "employee", name="uq_att_day_emp"),)
-
-class AttendanceConsumption(db.Model):
-    id = db.Column(db.Integer, primary_key=True)
-    attendance_id = db.Column(db.Integer, db.ForeignKey("attendance.id"), nullable=False)
-    idx = db.Column(db.Integer, nullable=False)
-    item = db.Column(db.String(120))
-    amount = db.Column(db.Integer)
-    __table_args__ = (db.UniqueConstraint("attendance_id", "idx", name="uq_attcons_att_idx"),)
-
-class RotationConfig(db.Model):
-    id = db.Column(db.Integer, primary_key=True)
-    week0_map = db.Column(db.String(500))  # "Paula:A,Pato:B,..." (A/B)
-    created_by = db.Column(db.String(50))
-    created_at = db.Column(db.DateTime, default=datetime.utcnow)
-
-class Vacation(db.Model):
-    id = db.Column(db.Integer, primary_key=True)
-    employee = db.Column(db.String(50), nullable=False)
-    start_day = db.Column(db.Date, nullable=False)
-    end_day = db.Column(db.Date, nullable=False)
-class CalendarDay(db.Model):
-    id = db.Column(db.Integer, primary_key=True)
-    day = db.Column(db.Date, unique=True, nullable=False)
-    holiday_type = db.Column(db.String(20))  # "", "LABORABLE", "NO_LABORABLE"
-
-
-class AdvanceRequest(db.Model):
-    id = db.Column(db.Integer, primary_key=True)
-    user_id = db.Column(db.Integer, db.ForeignKey("user.id"), nullable=False)
-
-    amount_requested = db.Column(db.Integer, nullable=False)
-    requested_for_date = db.Column(db.Date, nullable=False)
-    reason = db.Column(db.String(300))
-
-    status = db.Column(db.String(12), default="PENDING")  # PENDING / APPROVED / REJECTED
-    created_at = db.Column(db.DateTime, default=datetime.utcnow)
-
-    decided_at = db.Column(db.DateTime)
-    decided_by_user_id = db.Column(db.Integer, db.ForeignKey("user.id"))
-    admin_comment = db.Column(db.String(300))
+# Los modelos viven en el paquete models y comparten la extension db.
 
 
 # ==============================

@@ -1,0 +1,63 @@
+from __future__ import annotations
+
+from datetime import datetime
+
+from extensions import db
+
+
+class Attendance(db.Model):
+    id = db.Column(db.Integer, primary_key=True)
+    day = db.Column(db.Date, nullable=False)
+    employee = db.Column(db.String(50), nullable=False)
+
+    group_code = db.Column(db.String(1))
+    mode = db.Column(db.String(10), default="AUTO")  # AUTO / MANUAL
+
+    morning_in = db.Column(db.String(5))
+    morning_out = db.Column(db.String(5))
+    afternoon_in = db.Column(db.String(5))
+    afternoon_out = db.Column(db.String(5))
+
+    novelty = db.Column(db.String(40))
+    novelty_minutes = db.Column(db.Integer)
+    notes = db.Column(db.String(200))
+
+    __table_args__ = (
+        db.UniqueConstraint("day", "employee", name="uq_att_day_emp"),
+    )
+
+
+class AttendanceConsumption(db.Model):
+    id = db.Column(db.Integer, primary_key=True)
+    attendance_id = db.Column(
+        db.Integer,
+        db.ForeignKey("attendance.id"),
+        nullable=False,
+    )
+    idx = db.Column(db.Integer, nullable=False)
+    item = db.Column(db.String(120))
+    amount = db.Column(db.Integer)
+
+    __table_args__ = (
+        db.UniqueConstraint("attendance_id", "idx", name="uq_attcons_att_idx"),
+    )
+
+
+class RotationConfig(db.Model):
+    id = db.Column(db.Integer, primary_key=True)
+    week0_map = db.Column(db.String(500))
+    created_by = db.Column(db.String(50))
+    created_at = db.Column(db.DateTime, default=datetime.utcnow)
+
+
+class Vacation(db.Model):
+    id = db.Column(db.Integer, primary_key=True)
+    employee = db.Column(db.String(50), nullable=False)
+    start_day = db.Column(db.Date, nullable=False)
+    end_day = db.Column(db.Date, nullable=False)
+
+
+class CalendarDay(db.Model):
+    id = db.Column(db.Integer, primary_key=True)
+    day = db.Column(db.Date, unique=True, nullable=False)
+    holiday_type = db.Column(db.String(20))  # "", LABORABLE, NO_LABORABLE
