@@ -36,7 +36,7 @@ from flask import (
     send_file, send_from_directory, session, abort
 )
 
-from flask_sqlalchemy import SQLAlchemy
+from extensions import db
 from sqlalchemy.exc import IntegrityError
 from werkzeug.security import generate_password_hash, check_password_hash
 
@@ -130,7 +130,7 @@ if uri.startswith("postgresql://"):
         "connect_args": {"options": "-c search_path=caja"}
     }
     
-db = SQLAlchemy(app)
+db.init_app(app)
 
 
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
