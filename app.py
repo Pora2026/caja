@@ -49,7 +49,16 @@ from models import (
     CalendarDay,
     AdvanceRequest,
 )
-from sqlalchemy.exc import IntegrityError
+from infrastructure.database import (
+    ensure_columns_attendance as database_ensure_columns_attendance,
+    ensure_columns_shift as database_ensure_columns_shift,
+    ensure_columns_shift_close as database_ensure_columns_shift_close,
+    ensure_columns_user_mobile as database_ensure_columns_user_mobile,
+    init_db as database_init_db,
+    is_sqlite as database_is_sqlite,
+    seed_users as database_seed_users,
+    table_columns as database_table_columns,
+)
 from werkzeug.security import generate_password_hash, check_password_hash
 
 
@@ -250,146 +259,42 @@ NOVELTY_ITEMS = [
 # ==============================
 # MIGRACIONES / SEED
 # ==============================
+# Wrappers de compatibilidad: la implementacion vive en
+# infrastructure/database.py y conserva las firmas historicas de app.py.
 def _table_cols(table: str):
-    # PRAGMA solo existe en SQLite
-    if not is_sqlite():
-        return []
-    with db.engine.begin() as conn:
-        return [row[1] for row in conn.exec_driver_sql(f"PRAGMA table_info({table})").fetchall()]
+    return database_table_columns(app, table)
+
 
 def is_sqlite():
-    uri = (app.config.get("SQLALCHEMY_DATABASE_URI") or "").lower()
-    return uri.startswith("sqlite:")
+    return database_is_sqlite(app)
+
 
 def ensure_columns_shift():
-    if is_sqlite():
-        cols = _table_cols("shift")
-        with db.engine.begin() as conn:
-            if "sales_pya" not in cols:
-                conn.exec_driver_sql("ALTER TABLE shift ADD COLUMN sales_pya INTEGER DEFAULT 0")
-            if "sales_rappi" not in cols:
-                conn.exec_driver_sql("ALTER TABLE shift ADD COLUMN sales_rappi INTEGER DEFAULT 0")
-            if "sales_apps" not in cols:
-                conn.exec_driver_sql("ALTER TABLE shift ADD COLUMN sales_apps INTEGER DEFAULT 0")
-            if "delivery_data_json" not in cols:
-                conn.exec_driver_sql("ALTER TABLE shift ADD COLUMN delivery_data_json TEXT")
-            if "hour_shift" not in cols:
-                conn.exec_driver_sql("ALTER TABLE shift ADD COLUMN hour_shift TEXT")
-            if "hour_in" not in cols:
-                conn.exec_driver_sql("ALTER TABLE shift ADD COLUMN hour_in TEXT")
-            if "hour_out" not in cols:
-                conn.exec_driver_sql("ALTER TABLE shift ADD COLUMN hour_out TEXT")
-        return
+    return database_ensure_columns_shift(app)
 
-    with db.engine.begin() as conn:
-        conn.exec_driver_sql('ALTER TABLE shift ADD COLUMN IF NOT EXISTS sales_pya INTEGER DEFAULT 0;')
-        conn.exec_driver_sql('ALTER TABLE shift ADD COLUMN IF NOT EXISTS sales_rappi INTEGER DEFAULT 0;')
-        conn.exec_driver_sql('ALTER TABLE shift ADD COLUMN IF NOT EXISTS sales_apps INTEGER DEFAULT 0;')
-        conn.exec_driver_sql('ALTER TABLE shift ADD COLUMN IF NOT EXISTS delivery_data_json TEXT;')
-        conn.exec_driver_sql('ALTER TABLE shift ADD COLUMN IF NOT EXISTS hour_shift VARCHAR(10);')
-        conn.exec_driver_sql('ALTER TABLE shift ADD COLUMN IF NOT EXISTS hour_in VARCHAR(5);')
-        conn.exec_driver_sql('ALTER TABLE shift ADD COLUMN IF NOT EXISTS hour_out VARCHAR(5);')
 
 def ensure_columns_shift_close():
-    cols = _table_cols("shift_close")
-    with db.engine.connect() as conn:
-        if "close_ok" not in cols:
-            conn.exec_driver_sql("ALTER TABLE shift_close ADD COLUMN close_ok INTEGER DEFAULT 1")
-        if "edited_by" not in cols:
-            conn.exec_driver_sql("ALTER TABLE shift_close ADD COLUMN edited_by TEXT")
-        if "edited_at" not in cols:
-            conn.exec_driver_sql("ALTER TABLE shift_close ADD COLUMN edited_at DATETIME")
-        if "edit_reason" not in cols:
-            conn.exec_driver_sql("ALTER TABLE shift_close ADD COLUMN edit_reason TEXT")
-        if "edit_count" not in cols:
-            conn.exec_driver_sql("ALTER TABLE shift_close ADD COLUMN edit_count INTEGER DEFAULT 0")
-        if "ending_calc" not in cols:
-            conn.exec_driver_sql("ALTER TABLE shift_close ADD COLUMN ending_calc INTEGER DEFAULT 0")
-            
-def ensure_columns_user_mobile():
-    # SQLite
-    if is_sqlite():
-        cols = _table_cols("user")
-        with db.engine.begin() as conn:
-            if "mobile_pin_hash" not in cols:
-                conn.exec_driver_sql("ALTER TABLE user ADD COLUMN mobile_pin_hash TEXT")
-            if "mobile_pin_fingerprint" not in cols:
-                conn.exec_driver_sql("ALTER TABLE user ADD COLUMN mobile_pin_fingerprint TEXT")
-            if "mobile_pin_attempts" not in cols:
-                conn.exec_driver_sql("ALTER TABLE user ADD COLUMN mobile_pin_attempts INTEGER DEFAULT 0")
-            if "mobile_pin_locked_until" not in cols:
-                conn.exec_driver_sql("ALTER TABLE user ADD COLUMN mobile_pin_locked_until DATETIME")
-        return
+    return database_ensure_columns_shift_close(app)
 
-    # Postgres (Render)
-    with db.engine.begin() as conn:
-        conn.exec_driver_sql('ALTER TABLE "user" ADD COLUMN IF NOT EXISTS mobile_pin_hash VARCHAR(255);')
-        conn.exec_driver_sql('ALTER TABLE "user" ADD COLUMN IF NOT EXISTS mobile_pin_fingerprint VARCHAR(64);')
-        conn.exec_driver_sql('ALTER TABLE "user" ADD COLUMN IF NOT EXISTS mobile_pin_attempts INTEGER DEFAULT 0;')
-        conn.exec_driver_sql('ALTER TABLE "user" ADD COLUMN IF NOT EXISTS mobile_pin_locked_until TIMESTAMP;')
-        conn.exec_driver_sql(
-            'CREATE UNIQUE INDEX IF NOT EXISTS ux_user_mobile_pin_fingerprint '
-            'ON "user"(mobile_pin_fingerprint) '
-            'WHERE mobile_pin_fingerprint IS NOT NULL;'
-        )
+
+def ensure_columns_user_mobile():
+    return database_ensure_columns_user_mobile(app)
+
 
 def ensure_columns_attendance():
-    cols = _table_cols("attendance")
-    with db.engine.connect() as conn:
-        if "group_code" not in cols:
-            conn.exec_driver_sql("ALTER TABLE attendance ADD COLUMN group_code TEXT")
-        if "mode" not in cols:
-            conn.exec_driver_sql("ALTER TABLE attendance ADD COLUMN mode TEXT DEFAULT 'AUTO'")
-        if "novelty" not in cols:
-            conn.exec_driver_sql("ALTER TABLE attendance ADD COLUMN novelty TEXT")
-        if "novelty_minutes" not in cols:
-            conn.exec_driver_sql("ALTER TABLE attendance ADD COLUMN novelty_minutes INTEGER")
-        if "notes" not in cols:
-            conn.exec_driver_sql("ALTER TABLE attendance ADD COLUMN notes TEXT")
-
-
-def _is_postgres():
-    uri = (app.config.get("SQLALCHEMY_DATABASE_URI") or "").lower()
-    return uri.startswith("postgresql://")
+    return database_ensure_columns_attendance(app)
 
 
 def seed_users():
-    """
-    Seed idempotente (no rompe si corre mas de una vez).
-    En Gunicorn con 1 worker no hay drama, pero esto lo deja robusto.
-    """
-    try:
-        existing = {u[0] for u in User.query.with_entities(User.username).all()}
-        for name in EMPLOYEES:
-            if name not in existing:
-                db.session.add(User(username=name, role="user"))
-        for name in ADMINS:
-            if name not in existing:
-                db.session.add(User(username=name, role="admin"))
-        db.session.commit()
-        #backup_caja_local_y_drive()
-    except IntegrityError:
-        db.session.rollback()
+    return database_seed_users(EMPLOYEES, ADMINS)
+
 
 def init_db():
-    with app.app_context():
-        # Crear schema caja si no existe (para Postgres)
-        if not is_sqlite():
-            from sqlalchemy import text
-            db.session.execute(text("CREATE SCHEMA IF NOT EXISTS caja"))
-            db.session.commit()
-    
-        db.create_all()
-        ensure_columns_user_mobile()
-        ensure_columns_shift()
-        if is_sqlite():
-            ensure_columns_shift_close()
-            ensure_columns_attendance()
-        seed_users()
-        
-        #backup_caja_local_y_drive()
+    return database_init_db(app, EMPLOYEES, ADMINS)
 
-# Ejecutar init al levantar (Render / gunicorn y local)
+
+# Mantiene el comportamiento actual: al ejecutar ``python app.py`` se
+# inicializa la base antes de levantar el servidor de desarrollo.
 if __name__ == "__main__":
     init_db()
 
