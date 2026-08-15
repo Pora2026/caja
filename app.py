@@ -4,6 +4,7 @@ from functools import wraps
 from io import BytesIO
 from datetime import date, datetime, timedelta, UTC
 from typing import Optional, Tuple
+from types import SimpleNamespace
 
 from services.backup_service import perform_backup
 from services.caja_service import (
@@ -41,6 +42,8 @@ from routes.core_routes import (
     register_core_routes,
 )
 from routes.mobile_routes import register_mobile_routes
+from routes.attendance_routes import register_attendance_routes
+from routes.attendance_io_routes import register_attendance_io_routes
 from extensions import db
 from models import (
     User,
@@ -1420,6 +1423,161 @@ register_mobile_routes(
     M_ADV_ADMIN_HTML=M_ADV_ADMIN_HTML,
     M_ADV_HISTORY_HTML=M_ADV_HISTORY_HTML,
     MOBILE_SESSION_KEY=MOBILE_SESSION_KEY,
+)
+
+
+# ==============================
+# REGISTRO CENTRAL DE RUTAS DE ASISTENCIA
+# ==============================
+# Adaptador transicional: usa los helpers históricos de app.py para evitar
+# cualquier cambio funcional durante la extracción de rutas. En un paso
+# posterior se migrará esta lógica a AttendanceCoreService con pruebas de
+# paridad específicas.
+attendance_service_compat = SimpleNamespace(
+    emp_key=emp_key,
+    rotation_config_get=rotation_config_get,
+    parse_week0_map=parse_week0_map,
+    make_week0_map_str=make_week0_map_str,
+    group_for_employee_on_day=group_for_employee_on_day,
+    expected_times_for_group=expected_times_for_group,
+    is_vacation=is_vacation,
+    jornada_min_for_day=jornada_min_for_day,
+    get_holiday_type=get_holiday_type,
+    set_holiday_type=set_holiday_type,
+    compute_work_minutes_and_flags=compute_work_minutes_and_flags,
+    consumptions_summary_for_attendance=consumptions_summary_for_attendance,
+    attendance_summary_rows=None,
+    fmt_minutes=fmt_minutes,
+    diff_minutes=diff_minutes,
+)
+
+# La función de resumen histórico sigue en app.py en este paso.
+def _attendance_summary_rows_compat(start, end, employee, novf):
+    q = Attendance.query.filter(
+        Attendance.day >= start,
+        Attendance.day <= end,
+    )
+    if employee and employee != "ALL":
+        q = q.filter(Attendance.employee == employee)
+
+    q = q.order_by(
+        Attendance.day.desc(),
+        Attendance.employee.asc(),
+    )
+
+    rows = []
+    for attendance_row in q.all():
+        vac = (
+            is_vacation(attendance_row.employee, attendance_row.day)
+            or attendance_row.novelty == "Vacaciones"
+        )
+        novelty_display = (
+            "Vacaciones"
+            if vac
+            else (attendance_row.novelty or "")
+        )
+
+        if novf and novf != "ALL" and novelty_display != novf:
+            continue
+
+        group = (
+            attendance_row.group_code
+            or group_for_employee_on_day(
+                attendance_row.employee,
+                attendance_row.day,
+            )
+        )
+        expected = expected_times_for_group(
+            group,
+            attendance_row.day,
+        )
+
+        morning_in = attendance_row.morning_in or expected["morning_in"]
+        morning_out = attendance_row.morning_out or expected["morning_out"]
+        afternoon_in = attendance_row.afternoon_in or expected["afternoon_in"]
+        afternoon_out = attendance_row.afternoon_out or expected["afternoon_out"]
+
+        calc = compute_work_minutes_and_flags(attendance_row)
+        cons_total, cons_items = consumptions_summary_for_attendance(
+            attendance_row.id
+        )
+
+        rows.append({
+            "day": attendance_row.day.isoformat(),
+            "employee": attendance_row.employee,
+            "group": group,
+            "morning": f"{morning_in}-{morning_out}".strip("-"),
+            "afternoon": f"{afternoon_in}-{afternoon_out}".strip("-"),
+            "payable": fmt_minutes(calc["payable_min"]),
+            "novelty": novelty_display,
+            "notes": attendance_row.notes or "",
+            "cons_total": cons_total,
+            "cons_items": cons_items,
+        })
+
+    return rows
+
+
+attendance_service_compat.attendance_summary_rows = (
+    _attendance_summary_rows_compat
+)
+
+register_attendance_routes(
+    app,
+    db=db,
+    login_required=login_required,
+    current_user=current_user,
+    render_template_string=render_template_string,
+    request=request,
+    redirect=redirect,
+    url_for=url_for,
+    backup_caja_local_y_drive=backup_caja_local_y_drive,
+    parse_day_param=parse_day_param,
+    parse_range_params=parse_range_params,
+    safe_int=safe_int,
+    safe_float=safe_float,
+    valid_time_str=valid_time_str,
+    Attendance=Attendance,
+    AttendanceConsumption=AttendanceConsumption,
+    RotationConfig=RotationConfig,
+    Vacation=Vacation,
+    EMPLOYEES=EMPLOYEES,
+    MAX_CONSUMOS=MAX_CONSUMOS,
+    NOVELTY_ITEMS=NOVELTY_ITEMS,
+    GROUP_A=GROUP_A,
+    GROUP_B=GROUP_B,
+    attendance_service=attendance_service_compat,
+    BASE_CSS=BASE_CSS,
+)
+
+register_attendance_io_routes(
+    app,
+    db=db,
+    login_required=login_required,
+    render_template_string=render_template_string,
+    send_file=send_file,
+    request=request,
+    json_module=json,
+    BytesIO=BytesIO,
+    Workbook=Workbook,
+    load_workbook=load_workbook,
+    datetime_cls=datetime,
+    date_cls=date,
+    parse_range_params=parse_range_params,
+    attendance_summary_rows=_attendance_summary_rows_compat,
+    backup_caja_local_y_drive=backup_caja_local_y_drive,
+    safe_int=safe_int,
+    EMPLOYEES=EMPLOYEES,
+    MAX_CONSUMOS=MAX_CONSUMOS,
+    NOVELTY_ITEMS=NOVELTY_ITEMS,
+    Attendance=Attendance,
+    AttendanceConsumption=AttendanceConsumption,
+    RotationConfig=RotationConfig,
+    Vacation=Vacation,
+    CalendarDay=CalendarDay,
+    set_holiday_type=set_holiday_type,
+    extract_consumptions_and_clean_notes=extract_consumptions_and_clean_notes,
+    BASE_CSS=BASE_CSS,
 )
 
 
@@ -3508,1252 +3666,9 @@ def import_caja_json():
 
     return render_template_string(IMPORT_CAJA_JSON_HTML, base_css=BASE_CSS, err=err, msg=msg)
 
-# ============================================================
-# =====================  ASISTENCIA (UI)  =====================
-# ============================================================
-
-ATT_CONFIG_HTML = """
-<!doctype html>
-<html lang="es">
-<head><meta charset="utf-8"><title>Config Asistencia</title>{{ base_css|safe }}</head>
-<body style="max-width:1000px;">
-  <a href="{{ url_for('asistencia') }}"><- Volver</a>
-  <h2>Configurar grupos / vacaciones</h2>
-
-  <div class="box">
-    <b>Horarios por grupo</b><br>
-    <span class="muted">
-      <b>Grupo A:</b> {{ga.morning_in}}-{{ga.morning_out}} / {{ga.afternoon_in}}-{{ga.afternoon_out}}<br>
-      <b>Grupo B:</b> {{gb.morning_in}}-{{gb.morning_out}} / {{gb.afternoon_in}}-{{gb.afternoon_out}}
-    </span>
-  </div>
-
-  {% if msg %}<div class="box" style="border-color:#7ad2a4;background:#dff5e6;"><b>{{msg}}</b></div>{% endif %}
-  {% if err %}<div class="box" style="border-color:#ffb866;background:#ffe6d6;"><b>Error:</b> {{err}}</div>{% endif %}
-
-  <h3>Rotacion semanal (A/B)</h3>
-  <div class="box">
-    <p class="muted">
-      Rotacion automatica semanal (AB).<br>
-      {% if cfg_exists %}
-        <b>Edicion:</b> solo Admin puede modificar configuracion existente.
-      {% else %}
-        <b>Inicial:</b> cualquier usuario puede configurar por primera vez.
-      {% endif %}
-    </p>
-    <form method="post">
-      <input type="hidden" name="action" value="set_rotation">
-      <table>
-        <tr><th>Empleado</th><th>Grupo (Semana base)</th></tr>
-        {% for e in employees %}
-        <tr>
-          <td><b>{{e}}</b></td>
-          <td>
-            <select name="g_{{e}}" {% if lock_rotation %}disabled{% endif %}>
-              <option value="A" {% if week0.get(e,'A')=='A' %}selected{% endif %}>A</option>
-              <option value="B" {% if week0.get(e,'A')=='B' %}selected{% endif %}>B</option>
-            </select>
-          </td>
-        </tr>
-        {% endfor %}
-      </table>
-      <br>
-      <button class="btn" {% if lock_rotation %}disabled{% endif %}>Guardar rotacion</button>
-      {% if lock_rotation %}
-        <div class="muted">Solo Admin puede editar esta configuracion.</div>
-      {% endif %}
-    </form>
-  </div>
-
-  <h3>Vacaciones (pre-carga)</h3>
-  <div class="box">
-    <form method="post" style="display:flex; gap:10px; flex-wrap:wrap; align-items:end;">
-      <input type="hidden" name="action" value="add_vac">
-      <div>
-        <label class="muted">Empleado</label><br>
-        <select name="emp">
-          {% for e in employees %}<option value="{{e}}">{{e}}</option>{% endfor %}
-        </select>
-      </div>
-      <div>
-        <label class="muted">Desde</label><br>
-        <input type="date" name="start" required>
-      </div>
-      <div>
-        <label class="muted">Hasta</label><br>
-        <input type="date" name="end" required>
-      </div>
-      <div>
-        <button class="btn">Agregar</button>
-      </div>
-    </form>
-
-    <table style="margin-top:12px;">
-      <tr><th>Empleado</th><th>Desde</th><th>Hasta</th><th>Accion</th></tr>
-      {% for v in vacations %}
-        <tr>
-          <td>{{v.employee}}</td>
-          <td>{{v.start_day}}</td>
-          <td>{{v.end_day}}</td>
-          <td>
-            <form method="post" style="display:inline;">
-              <input type="hidden" name="action" value="del_vac">
-              <input type="hidden" name="id" value="{{v.id}}">
-              <button class="btn">Borrar</button>
-            </form>
-          </td>
-        </tr>
-      {% endfor %}
-      {% if not vacations %}
-        <tr><td colspan="4" class="muted">Sin vacaciones configuradas.</td></tr>
-      {% endif %}
-    </table>
-  </div>
-
-</body>
-</html>
-"""
-
-@app.route("/asistencia/config", methods=["GET","POST"])
-@login_required
-def att_config():
-    u = current_user()
-    err = None
-    msg = None
-
-    cfg = rotation_config_get()
-    cfg_exists = bool(cfg and cfg.week0_map)
-    week0 = parse_week0_map(cfg.week0_map) if cfg_exists else {}
-
-    lock_rotation = cfg_exists and (u.role != "admin")
-
-    if request.method == "POST":
-        action = (request.form.get("action") or "").strip()
-        try:
-            if action == "set_rotation":
-                if lock_rotation:
-                    raise ValueError("Solo Admin puede editar la rotacion una vez creada.")
-                m = {}
-                for e in EMPLOYEES:
-                    g = (request.form.get(f"g_{e}") or "A").strip().upper()
-                    if g not in ("A","B"):
-                        g = "A"
-                    m[e] = g
-                if not cfg:
-                    cfg = RotationConfig(week0_map=make_week0_map_str(m), created_by=u.username)
-                    db.session.add(cfg)
-                else:
-                    cfg.week0_map = make_week0_map_str(m)
-                    cfg.created_by = cfg.created_by or u.username
-                db.session.commit()
-                backup_caja_local_y_drive()
-                msg = "Rotacion guardada."
-            elif action == "add_vac":
-                emp = (request.form.get("emp") or "").strip()
-                start = date.fromisoformat(request.form.get("start"))
-                end = date.fromisoformat(request.form.get("end"))
-                if emp not in EMPLOYEES:
-                    raise ValueError("Empleado invalido.")
-                if start > end:
-                    start, end = end, start
-                db.session.add(Vacation(employee=emp, start_day=start, end_day=end))
-                db.session.commit()
-                backup_caja_local_y_drive()
-                msg = "Vacaciones agregadas."
-            elif action == "del_vac":
-                vid = int(request.form.get("id") or 0)
-                v = Vacation.query.get(vid)
-                if v:
-                    db.session.delete(v)
-                    db.session.commit()
-                    backup_caja_local_y_drive()
-                msg = "Vacaciones borradas."
-        except Exception as ex:
-            db.session.rollback()
-            err = str(ex)
-
-    vacations = Vacation.query.order_by(Vacation.employee.asc(), Vacation.start_day.asc()).all()
-
-    return render_template_string(
-        ATT_CONFIG_HTML,
-        base_css=BASE_CSS,
-        ga=GROUP_A, gb=GROUP_B,
-        employees=EMPLOYEES,
-        cfg_exists=cfg_exists,
-        lock_rotation=lock_rotation,
-        week0=week0,
-        vacations=vacations,
-        err=err,
-        msg=msg
-    )
-
-ASISTENCIA_HTML = """
-<!doctype html>
-<html lang="es">
-<head>
-<meta charset="utf-8">
-<title>Asistencia</title>
-{{ base_css|safe }}
-<style>
-  body{max-width:1500px;}
-  th,td{padding:8px;}
-  .grid{display:flex; gap:10px; flex-wrap:wrap; align-items:end; margin:12px 0;}
-  details{background:#fafafa;border:1px solid #ddd;border-radius:10px;padding:8px;}
-  summary{cursor:pointer;font-weight:bold;}
-  .w-time{width:110px;}
-  .w-emp{width:120px;}
-  .w-group{width:120px;}
-  .w-nov{width:220px;}
-  .w-notes{width:260px;}
-  .filters{display:flex; gap:10px; flex-wrap:wrap; align-items:end; margin:12px 0;}
-  .holiday-bg{background:#ffe3ec;}
-  .holiday-bg table tr{background:#fff;}
-</style>
-</head>
-<body class="{{ 'holiday-bg' if hday else '' }}">
-
-<div class="top">
-  <div>
-    <h2 style="margin:0;">Asistencia</h2>
-    <div class="muted"><a href="{{ url_for('home') }}"><- Volver al menu</a></div>
-  </div>
-    <div class="row">
-      <a class="btn" href="{{ url_for('att_export_excel', emp=emp, start=start, end=end, novf=novf) }}">Exportar Excel</a>
-      <a class="btn" href="{{ url_for('att_export_json', emp=emp, start=start, end=end, novf=novf) }}">Exportar JSON</a>
-
-      <a class="btn" href="{{ url_for('import_asistencia') }}">Importar Excel</a>
-      <a class="btn" href="{{ url_for('import_asistencia_json') }}">Importar JSON</a>
-
-      <a class="btn" href="{{ url_for('att_config') }}">Configurar grupos / vacaciones</a>
-    </div>
-</div>
-
-<div class="box" style="margin-top:10px;">
-  <b>Horarios por grupo</b><br>
-  <span class="muted">
-    <b>Grupo A:</b> {{ga.morning_in}}-{{ga.morning_out}} / {{ga.afternoon_in}}-{{ga.afternoon_out}} &nbsp;&nbsp;|&nbsp;&nbsp;
-    <b>Grupo B:</b> {{gb.morning_in}}-{{gb.morning_out}} / {{gb.afternoon_in}}-{{gb.afternoon_out}}
-  </span>
-</div>
-
-<form method="get" action="{{ url_for('asistencia') }}" class="grid">
-  <div>
-    <label class="muted">Fecha:</label><br>
-    <input type="date" name="d" value="{{d}}">
-  </div>
-  <div>
-    <button class="btn" type="submit">Ir</button>
-  </div>
-</form>
-
-<form method="post" action="{{ url_for('asistencia') }}" class="grid" style="margin-top:6px;">
-  <input type="hidden" name="action" value="set_holiday">
-  <input type="hidden" name="d" value="{{d}}">
-  <div>
-    <label class="muted">Feriado:</label><br>
-    <select name="hday" style="min-width:220px;">
-      <option value="" {% if hday=='' %}selected{% endif %}>-</option>
-      <option value="LABORABLE" {% if hday=='LABORABLE' %}selected{% endif %}>Feriado Laborable</option>
-      <option value="NO_LABORABLE" {% if hday=='NO_LABORABLE' %}selected{% endif %}>Feriado No laborable (se paga el dia)</option>
-    </select>
-  </div>
-  <div>
-    <button class="btn" type="submit">Aplicar</button>
-  </div>
-</form>
-
-{% if err %}<div class="box" style="border-color:#ffb866;background:#ffe6d6;"><b>Error:</b> {{err}}</div>{% endif %}
-{% if msg %}<div class="box" style="border-color:#7ad2a4;background:#dff5e6;"><b>{{msg}}</b></div>{% endif %}
-
-<form method="post">
-<input type="hidden" name="d" value="{{d}}">
-
-<table>
-  <tr>
-    <th class="w-emp">Empleado</th>
-    <th class="w-group">Grupo</th>
-    <th colspan="3">Manana</th>
-    <th colspan="3">Tarde</th>
-    <th>Horas (paga)</th>
-    <th class="w-nov">Novedad</th>
-    <th class="w-notes">Notas</th>
-    <th>Consumos</th>
-  </tr>
-  <tr>
-    <th></th>
-    <th></th>
-    <th class="w-time">Ing</th><th class="w-time">Egr</th><th>Horas</th>
-    <th class="w-time">Ing</th><th class="w-time">Egr</th><th>Horas</th>
-    <th></th>
-    <th></th><th></th><th></th>
-  </tr>
-
-  {% for r in rows %}
-  <tr class="{% if r.is_vac %}vac-row{% elif r.has_warning %}warn-row{% endif %}">
-    <td>
-      <b>{{r.employee}}</b><br>
-      {% if r.chip %}
-        <span class="chip {{r.chip_class}}">{{r.chip}}</span>
-      {% endif %}
-    </td>
-
-    <td>
-      <select name="{{r.key}}_mode">
-        <option value="AUTO" {% if r.mode=='AUTO' %}selected{% endif %}>Auto</option>
-        <option value="MANUAL" {% if r.mode=='MANUAL' %}selected{% endif %}>Manual</option>
-      </select>
-      <div class="muted">Sug: {{r.group}}</div>
-      <input type="hidden" name="{{r.key}}_group" value="{{r.group}}">
-    </td>
-
-    <td><input class="w-time {{'preset' if r.mi_preset else ''}}" type="time" name="{{r.key}}_mi" value="{{r.morning_in}}" {% if r.lock_times %}readonly{% endif %}></td>
-    <td><input class="w-time {{'preset' if r.mo_preset else ''}}" type="time" name="{{r.key}}_mo" value="{{r.morning_out}}" {% if r.lock_times %}readonly{% endif %}></td>
-    <td>{{r.morning_time}}</td>
-
-    <td><input class="w-time {{'preset' if r.ai_preset else ''}}" type="time" name="{{r.key}}_ai" value="{{r.afternoon_in}}" {% if r.lock_times %}readonly{% endif %}></td>
-    <td><input class="w-time {{'preset' if r.ao_preset else ''}}" type="time" name="{{r.key}}_ao" value="{{r.afternoon_out}}" {% if r.lock_times %}readonly{% endif %}></td>
-    <td>{{r.afternoon_time}}</td>
-
-    <td><b>{{r.payable_time}}</b><div class="muted">{{r.warn_text}}</div></td>
-
-    <td>
-      <select name="{{r.key}}_nov" onchange="toggleNovelty('{{r.key}}');">
-        {% for it in novelty_items %}
-          <option value="{{it}}" {% if r.novelty==it %}selected{% endif %}>{{it if it else "-"}}</option>
-        {% endfor %}
-      </select>
-
-      <div id="{{r.key}}_nov_extra" style="margin-top:6px; display:none;">
-        <div class="muted" id="{{r.key}}_nov_hint"></div>
-        <input type="text" name="{{r.key}}_novx" id="{{r.key}}_novx" style="width:140px;" placeholder="">
-      </div>
-
-      <span data-key="{{r.key}}" data-nov="{{r.novelty}}" data-novm="{{r.novelty_minutes}}" style="display:none;"></span>
-    </td>
-
-    <td><input style="width:100%;" name="{{r.key}}_notes" value="{{r.notes or ''}}" placeholder="detalle opcional"></td>
-
-    <td>
-      <details>
-        <summary>Ver / Editar</summary>
-        <div class="muted" style="margin-top:8px;">Cantidad:</div>
-        <select name="{{r.key}}_cq" id="{{r.key}}_cq" onchange="setRows('{{r.key}}')">
-          {% for i in range(0, maxc+1) %}
-            <option value="{{i}}" {% if r.cons_count==i %}selected{% endif %}>{{i}}</option>
-          {% endfor %}
-        </select>
-
-        <table style="margin-top:8px;">
-          <tr><th>#</th><th>Consumo</th><th>Monto</th></tr>
-          {% for i in range(1, maxc+1) %}
-          <tr class="{{r.key}}_row" data-i="{{i}}">
-            <td>{{i}}</td>
-            <td><input style="width:260px;" type="text" name="{{r.key}}_ci{{i}}" value="{{ r.cons[i-1].item if r.cons|length>=i else '' }}"></td>
-            <td><input style="width:120px;" type="number" min="0" name="{{r.key}}_cm{{i}}" value="{{ r.cons[i-1].amount if r.cons|length>=i and r.cons[i-1].amount is not none else '' }}"></td>
-          </tr>
-          {% endfor %}
-        </table>
-      </details>
-    </td>
-  </tr>
-  {% endfor %}
-</table>
-
-<br>
-<button class="btn">Guardar</button>
-</form>
-
-<hr>
-
-<h2>Resumen / Filtros</h2>
-
-<div class="row" style="margin:10px 0; gap:10px;">
-  <div class="box" style="min-width:220px;"><b>Horas totales:</b> {{ sum_hours_txt }}</div>
-  <div class="box" style="min-width:220px;"><b>Consumos totales:</b> {{ sum_cons_money|money }}</div>
-</div>
-
-
-<form method="get" action="{{ url_for('asistencia') }}" class="filters">
-  <input type="hidden" name="d" value="{{d}}">
-
-  <div>
-    <label class="muted">Empleado:</label><br>
-    <select name="emp">
-      <option value="ALL" {% if emp=='ALL' %}selected{% endif %}>Todos</option>
-      {% for e in employees %}
-        <option value="{{e}}" {% if emp==e %}selected{% endif %}>{{e}}</option>
-      {% endfor %}
-    </select>
-  </div>
-
-  <div>
-    <label class="muted">Desde:</label><br>
-    <input type="date" name="start" value="{{start}}">
-  </div>
-
-  <div>
-    <label class="muted">Hasta:</label><br>
-    <input type="date" name="end" value="{{end}}">
-  </div>
-
-  <div>
-    <label class="muted">Novedad:</label><br>
-    <select name="novf">
-      <option value="ALL" {% if novf=='ALL' %}selected{% endif %}>Todas</option>
-      {% for it in novelty_items %}
-        {% if it %}
-          <option value="{{it}}" {% if novf==it %}selected{% endif %}>{{it}}</option>
-        {% endif %}
-      {% endfor %}
-    </select>
-  </div>
-
-  <div>
-    <button class="btn" type="submit">Aplicar</button>
-  </div>
-</form>
-
-<table>
-  <tr>
-    <th>Fecha</th>
-    <th>Empleado</th>
-    <th>Grupo</th>
-    <th>Manana</th>
-    <th>Tarde</th>
-    <th>Horas pagas</th>
-    <th>Novedad</th>
-    <th>Notas</th>
-    <th>Consumos</th>
-  </tr>
-  {% for r in summary %}
-  <tr>
-    <td>{{r.day}}</td>
-    <td>{{r.employee}}</td>
-    <td>{{r.group}}</td>
-    <td>{{r.morning}}</td>
-    <td>{{r.afternoon}}</td>
-    <td><b>{{r.payable}}</b></td>
-    <td>{{r.novelty}}</td>
-    <td>{{r.notes}}</td>
-    <td>
-      <b>{{r.cons_total|money}}</b>
-      {% if r.cons_items %}
-        <div class="muted">{{r.cons_items}}</div>
-      {% endif %}
-    </td>
-  </tr>
-  {% endfor %}
-  {% if not summary %}
-    <tr><td colspan="9" class="muted">Sin registros en el rango.</td></tr>
-  {% endif %}
-</table>
-
-<script>
-  function setRows(key){
-    const n = parseInt(document.getElementById(key + "_cq").value || "0", 10);
-    const rows = document.querySelectorAll("tr." + key + "_row");
-    rows.forEach(r => {
-      const i = parseInt(r.getAttribute("data-i"), 10);
-      r.style.display = (i <= n) ? "table-row" : "none";
-    });
-  }
-
-  function toggleNovelty(key){
-    const sel = document.querySelector("select[name='"+key+"_nov']");
-    const box = document.getElementById(key+"_nov_extra");
-    const hint = document.getElementById(key+"_nov_hint");
-    const inp = document.getElementById(key+"_novx");
-
-    const v = sel.value || "";
-    if (v === "Razones particulares") {
-      box.style.display = "block";
-      hint.textContent = "Cargar minutos tomados hoy (ej: 30).";
-      inp.placeholder = "minutos";
-      inp.disabled = false;
-    } else if (v === "Enfermedad") {
-      box.style.display = "block";
-      hint.textContent = "Cargar horas de enfermedad hoy (ej: 2.5).";
-      inp.placeholder = "horas";
-      inp.disabled = false;
-    } else {
-      box.style.display = "none";
-      inp.disabled = true;
-      inp.value = "";
-    }
-  }
-
-  window.addEventListener("load", () => {
-    document.querySelectorAll("select[id$='_cq']").forEach(sel => {
-      const key = sel.id.replace("_cq","");
-      setRows(key);
-    });
-
-    document.querySelectorAll("select[name$='_nov']").forEach(sel => {
-      const key = sel.name.replace("_nov","");
-      toggleNovelty(key);
-    });
-
-    document.querySelectorAll("span[data-novm]").forEach(sp => {
-      const key = sp.getAttribute("data-key");
-      const nov = sp.getAttribute("data-nov") || "";
-      const novm = parseInt(sp.getAttribute("data-novm") || "0", 10);
-      const inp = document.getElementById(key+"_novx");
-      if (!inp) return;
-
-      if (nov === "Razones particulares") {
-        inp.value = String(novm || 0);
-      } else if (nov === "Enfermedad") {
-        inp.value = String((novm || 0) / 60.0);
-      }
-    });
-  });
-</script>
-
-</body>
-</html>
-"""
-
-def attendance_summary_rows(start: date, end: date, employee: str, novf: str):
-    q = Attendance.query.filter(Attendance.day >= start, Attendance.day <= end)
-    if employee and employee != "ALL":
-        q = q.filter(Attendance.employee == employee)
-    # NO filtramos por novf aca: Vacaciones puede venir de tabla Vacation
-    q = q.order_by(Attendance.day.desc(), Attendance.employee.asc())
-
-    rows = []
-    for a in q.all():
-        vac = is_vacation(a.employee, a.day) or (a.novelty == "Vacaciones")
-        novelty_display = "Vacaciones" if vac else (a.novelty or "")
-
-        if novf and novf != "ALL":
-            if novelty_display != novf:
-                continue
-
-        g = a.group_code or group_for_employee_on_day(a.employee, a.day)
-        exp = expected_times_for_group(g, a.day)
-
-        mi = a.morning_in or exp["morning_in"]
-        mo = a.morning_out or exp["morning_out"]
-        ai = a.afternoon_in or exp["afternoon_in"]
-        ao = a.afternoon_out or exp["afternoon_out"]
-
-        calc = compute_work_minutes_and_flags(a)
-        cons_total, cons_items = consumptions_summary_for_attendance(a.id)
-
-        rows.append({
-            "day": a.day.isoformat(),
-            "employee": a.employee,
-            "group": g,
-            "morning": f"{mi}-{mo}".strip("-"),
-            "afternoon": f"{ai}-{ao}".strip("-"),
-            "payable": fmt_minutes(calc["payable_min"]),
-            "novelty": novelty_display,
-            "notes": a.notes or "",
-            "cons_total": cons_total,
-            "cons_items": cons_items,
-        })
-    return rows
-
-@app.route("/asistencia", methods=["GET","POST"])
-@login_required
-def asistencia():
-    day_obj, d = parse_day_param(request.args.get("d") or request.form.get("d"))
-
-    err = None
-    msg = None
-
-    # filtros de resumen
-    empf = request.args.get("emp") or "ALL"
-    novf = request.args.get("novf") or "ALL"
-    start_date, end_date = parse_range_params(request.args.get("start"), request.args.get("end"))
-    start = start_date.isoformat()
-    end = end_date.isoformat()
-
-    # feriado guardado para el dia
-    hday = get_holiday_type(day_obj)
-
-    # ======= Aplicar feriado (POST) =======
-    if request.method == "POST" and (request.form.get("action") or "").strip() == "set_holiday":
-        try:
-            h = (request.form.get("hday") or "").strip().upper()
-            if h not in ("", "LABORABLE", "NO_LABORABLE"):
-                h = ""
-            set_holiday_type(day_obj, h)
-            db.session.commit()
-            backup_caja_local_y_drive()
-            msg = "Feriado aplicado."
-            return redirect(url_for("asistencia", d=d, emp=empf, start=start, end=end, novf=novf))
-        except Exception as ex:
-            db.session.rollback()
-            err = str(ex)
-
-    # ======= Guardar asistencia (POST) =======
-    if request.method == "POST" and err is None:
-        try:
-            for emp_name in EMPLOYEES:
-                key = emp_key(emp_name)
-                row = Attendance.query.filter_by(day=day_obj, employee=emp_name).first()
-                if not row:
-                    row = Attendance(day=day_obj, employee=emp_name, mode="AUTO")
-                    db.session.add(row)
-                    db.session.flush()
-
-                mode = (request.form.get(f"{key}_mode") or "AUTO").strip().upper()
-                if mode not in ("AUTO","MANUAL"):
-                    mode = "AUTO"
-
-                g = (request.form.get(f"{key}_group") or "").strip().upper()
-                if g not in ("A","B"):
-                    g = group_for_employee_on_day(emp_name, day_obj)
-
-                row.mode = mode
-                row.group_code = g
-
-                exp = expected_times_for_group(g, day_obj)
-                vac = is_vacation(emp_name, day_obj)
-
-                nov = (request.form.get(f"{key}_nov") or "").strip()
-                if nov not in NOVELTY_ITEMS:
-                    nov = ""
-                row.novelty = nov or None
-
-                def get_post_time(field_name: str) -> Optional[str]:
-                    v = (request.form.get(field_name) or "").strip()
-                    if v and not valid_time_str(v):
-                        raise ValueError(f"Hora invalida en {emp_name}: {v}")
-                    return v or None
-
-                mi_post = get_post_time(f"{key}_mi")
-                mo_post = get_post_time(f"{key}_mo")
-                ai_post = get_post_time(f"{key}_ai")
-                ao_post = get_post_time(f"{key}_ao")
-                if vac or nov == "Vacaciones":
-                    # Vacaciones: se fija el horario esperado completo (segun grupo/dia)
-                    row.morning_in = exp.get("morning_in")
-                    row.morning_out = exp.get("morning_out")
-                    row.afternoon_in = exp.get("afternoon_in")
-                    row.afternoon_out = exp.get("afternoon_out")
-
-                elif nov == "Delivery":
-                    # Delivery: pago aparte, no computa horas. No permitir carga de horarios.
-                    row.morning_in = None
-                    row.morning_out = None
-                    row.afternoon_in = None
-                    row.afternoon_out = None
-
-                else:
-                    if mode == "AUTO":
-                        # Auto: precarga valores esperados como fallback (gris), y se sobreescriben si se editan.
-                        row.morning_in = mi_post or row.morning_in or exp.get("morning_in")
-                        row.morning_out = mo_post or row.morning_out or exp.get("morning_out")
-                        row.afternoon_in = ai_post or row.afternoon_in or exp.get("afternoon_in")
-                        row.afternoon_out = ao_post or row.afternoon_out or exp.get("afternoon_out")
-                    else:
-                        # Manual: se guarda exactamente lo cargado (puede quedar vacio)
-                        row.morning_in = mi_post
-                        row.morning_out = mo_post
-                        row.afternoon_in = ai_post
-                        row.afternoon_out = ao_post
-
-
-                novx = (request.form.get(f"{key}_novx") or "").strip()
-                if nov == "Razones particulares":
-                    m = safe_int(novx) or 0
-                    row.novelty_minutes = max(0, int(m))
-                elif nov == "Enfermedad":
-                    h = safe_float(novx) or 0.0
-                    mins = int(round(max(0.0, h) * 60.0))
-                    row.novelty_minutes = mins
-                else:
-                    row.novelty_minutes = 0
-
-                row.notes = (request.form.get(f"{key}_notes") or "").strip() or None
-
-                # Validaciones de jornada (solo si no es vacaciones/inasistencia)
-                calc = compute_work_minutes_and_flags(row)
-                jornada_min = jornada_min_for_day(day_obj)
-
-                if not (vac or nov == "Vacaciones" or nov == "Inasistencia"):
-                    if calc["total_worked_min"] < jornada_min and not (row.novelty or ""):
-                        raise ValueError(
-                            f"{emp_name}: si trabajo menos de {fmt_minutes(jornada_min)} debe cargar Novedad."
-                        )
-                    if calc["total_worked_min"] > jornada_min and not (row.notes and row.notes.strip()):
-                        raise ValueError(
-                            f"{emp_name}: si trabajo mas de {fmt_minutes(jornada_min)} debe justificar en Notas."
-                        )
-
-                db.session.flush()
-
-                # Consumptions (recrear)
-                AttendanceConsumption.query.filter_by(attendance_id=row.id).delete()
-                qty = safe_int(request.form.get(f"{key}_cq")) or 0
-                qty = max(0, min(qty, MAX_CONSUMOS))
-                for i in range(1, qty + 1):
-                    item = (request.form.get(f"{key}_ci{i}") or "").strip() or None
-                    amount = safe_int(request.form.get(f"{key}_cm{i}"))
-                    db.session.add(AttendanceConsumption(attendance_id=row.id, idx=i, item=item, amount=amount))
-
-            db.session.commit()
-            backup_caja_local_y_drive()
-            msg = "Guardado."
-            return redirect(url_for("asistencia", d=d, emp=empf, start=start, end=end, novf=novf))
-
-        except Exception as ex:
-            db.session.rollback()
-            err = str(ex)
-
-    # refrescar feriado guardado (por si se modifico)
-    hday = get_holiday_type(day_obj)
-
-    rows = []
-    auto_fix_commit = False
-    for emp_name in EMPLOYEES:
-        key = emp_key(emp_name)
-        row = Attendance.query.filter_by(day=day_obj, employee=emp_name).first()
-        if not row:
-            row = Attendance(day=day_obj, employee=emp_name, mode="AUTO")
-            db.session.add(row)
-            db.session.flush()
-            db.session.commit()
-
-        g = row.group_code or group_for_employee_on_day(emp_name, day_obj)
-        exp = expected_times_for_group(g, day_obj)
-        # Si viene en MANUAL pero no tiene diferencias respecto al horario esperado,
-        # lo volvemos a AUTO para que se vea como 'precargado' (gris) por defecto.
-        if (row.mode or '').upper() == 'MANUAL':
-            # no tocar si hay novedad / notas / consumos
-            cons_cnt = AttendanceConsumption.query.filter_by(attendance_id=row.id).count()
-            if (not (row.novelty or '').strip()) and (not (row.notes or '').strip()) and cons_cnt == 0:
-                def _eq(a_, b_):
-                    return (a_ or '') == (b_ or '')
-                if (_eq(row.morning_in, exp.get('morning_in')) and _eq(row.morning_out, exp.get('morning_out')) and
-                    _eq(row.afternoon_in, exp.get('afternoon_in')) and _eq(row.afternoon_out, exp.get('afternoon_out'))):
-                    row.mode = 'AUTO'
-                    auto_fix_commit = True
-
-        vac = is_vacation(emp_name, day_obj) or (row.novelty == "Vacaciones")
-
-        mi_preset = (row.mode or "AUTO") == "AUTO" and (row.morning_in is None) and not vac and bool(exp.get("morning_in"))
-        mo_preset = (row.mode or "AUTO") == "AUTO" and (row.morning_out is None) and not vac and bool(exp.get("morning_out"))
-        ai_preset = (row.mode or "AUTO") == "AUTO" and (row.afternoon_in is None) and not vac and bool(exp.get("afternoon_in"))
-        ao_preset = (row.mode or "AUTO") == "AUTO" and (row.afternoon_out is None) and not vac and bool(exp.get("afternoon_out"))
-
-        def show_time(v: Optional[str], default: str) -> str:
-            if vac:
-                return default or ""
-            if (row.mode or "AUTO") == "AUTO":
-                return v or (default or "")
-            return v or ""
-
-        mi = show_time(row.morning_in, exp["morning_in"])
-        mo = show_time(row.morning_out, exp["morning_out"])
-        ai = show_time(row.afternoon_in, exp["afternoon_in"])
-        ao = show_time(row.afternoon_out, exp["afternoon_out"])
-
-        mm = diff_minutes(mi, mo)
-        ma = diff_minutes(ai, ao)
-
-        cons_rows = AttendanceConsumption.query.filter_by(attendance_id=row.id).order_by(AttendanceConsumption.idx.asc()).all()
-
-        calc = compute_work_minutes_and_flags(row)
-        payable_time = fmt_minutes(calc["payable_min"])
-        warn_text = " | ".join(calc["warnings"]) if calc["warnings"] else ""
-
-        chip = ""
-        chip_class = "chip-rp"
-        if vac:
-            chip = "VAC"
-            chip_class = "chip-vac"
-        elif row.novelty == "Razones particulares":
-            chip = "RP"
-            chip_class = "chip-rp"
-        elif row.novelty == "Curso":
-            chip = "Curso"
-            chip_class = "chip-curso"
-        elif row.novelty == "Delivery":
-            chip = "DEL"
-            chip_class = "chip-curso"
-
-        novelty_ui = (row.novelty or "")
-        if vac and novelty_ui != "Vacaciones":
-            novelty_ui = "Vacaciones"
-
-        rows.append({
-            "employee": emp_name,
-            "key": key,
-            "group": g,
-            "mode": (row.mode or "AUTO"),
-            "morning_in": mi,
-            "morning_out": mo,
-            "afternoon_in": ai,
-            "afternoon_out": ao,
-            "morning_time": fmt_minutes(mm),
-            "afternoon_time": fmt_minutes(ma),
-            "payable_time": payable_time,
-            "novelty": novelty_ui,
-            "novelty_minutes": int(row.novelty_minutes or 0),
-            "notes": row.notes or "",
-            "cons_count": len(cons_rows),
-            "cons": cons_rows,
-            "is_vac": bool(vac),
-            "lock_times": bool(vac or (row.novelty == "Delivery")),
-            "has_warning": bool(calc["warnings"]),
-            "warn_text": warn_text,
-            "chip": chip,
-            "chip_class": chip_class,
-            "mi_preset": mi_preset,
-            "mo_preset": mo_preset,
-            "ai_preset": ai_preset,
-            "ao_preset": ao_preset,
-        })
-
-    if auto_fix_commit:
-        db.session.commit()
-    backup_caja_local_y_drive()
-    summary = attendance_summary_rows(start_date, end_date, empf, novf)
-
-    # Totales del periodo filtrado
-    sum_payable_min = 0
-    sum_cons = 0
-    for rr in summary:
-        # rr['payable'] es HH:MM
-        try:
-            hh, mm = str(rr.get('payable','0:0')).split(':')
-            sum_payable_min += int(hh)*60 + int(mm)
-        except:
-            pass
-        sum_cons += int(rr.get('cons_total') or 0)
-    sum_hours_txt = fmt_minutes(sum_payable_min)
-
-    return render_template_string(
-        ASISTENCIA_HTML,
-        base_css=BASE_CSS,
-        d=d,
-        hday=hday,
-        ga=GROUP_A, gb=GROUP_B,
-        rows=rows,
-        novelty_items=NOVELTY_ITEMS,
-        maxc=MAX_CONSUMOS,
-        err=err,
-        msg=msg,
-        employees=EMPLOYEES,
-        emp=empf,
-        start=start,
-        end=end,
-        novf=novf,
-        summary=summary,
-        sum_hours_txt=sum_hours_txt,
-        sum_cons_money=sum_cons,
-    )
-@app.route("/asistencia/export/excel")
-@login_required
-def att_export_excel():
-    emp = request.args.get("emp") or "ALL"
-    novf = request.args.get("novf") or "ALL"
-    start_date, end_date = parse_range_params(request.args.get("start"), request.args.get("end"))
-    data = attendance_summary_rows(start_date, end_date, emp, novf)
-
-    wb = Workbook()
-    ws = wb.active
-    ws.title = "Asistencia"
-    ws.append(["Fecha","Empleado","Grupo","Manana","Tarde","Horas pagas","Novedad","Notas","Consumos total","Consumos items"])
-
-    for r in data:
-        ws.append([
-            r["day"], r["employee"], r["group"], r["morning"], r["afternoon"],
-            r["payable"], r["novelty"], r["notes"],
-            r["cons_total"], r["cons_items"]
-        ])
-
-    bio = BytesIO()
-    wb.save(bio)
-    bio.seek(0)
-    filename = f"asistencia_{start_date.isoformat()}_{end_date.isoformat()}.xlsx"
-    return send_file(bio, as_attachment=True, download_name=filename,
-                     mimetype="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")
-
-@app.route("/asistencia/export/json")
-@login_required
-def att_export_json():
-    emp = request.args.get("emp") or "ALL"
-    novf = request.args.get("novf") or "ALL"
-    start_date, end_date = parse_range_params(request.args.get("start"), request.args.get("end"))
-
-    # Export del resumen filtrado (attendance + consumptions)
-    data = attendance_summary_rows(start_date, end_date, emp, novf)
-
-    # Ademas exportamos los registros completos (attendance + consumptions)
-    q = Attendance.query.filter(Attendance.day >= start_date, Attendance.day <= end_date)
-    if emp != "ALL":
-        q = q.filter(Attendance.employee == emp)
-
-    attendances = []
-    for a in q.order_by(Attendance.day.asc(), Attendance.employee.asc()).all():
-        cons = (
-            AttendanceConsumption.query
-            .filter_by(attendance_id=a.id)
-            .order_by(AttendanceConsumption.idx.asc())
-            .all()
-        )
-        attendances.append({
-            "day": a.day.isoformat(),
-            "employee": a.employee,
-            "group_code": a.group_code,
-            "mode": a.mode,
-            "morning_in": a.morning_in,
-            "morning_out": a.morning_out,
-            "afternoon_in": a.afternoon_in,
-            "afternoon_out": a.afternoon_out,
-            "novelty": a.novelty,
-            "novelty_minutes": int(a.novelty_minutes or 0),
-            "notes": a.notes,
-            "consumptions": [
-                {"idx": int(c.idx), "item": c.item, "amount": int(c.amount or 0)}
-                for c in cons
-            ]
-        })
-
-    payload = {
-        "type": "asistencia_backup",
-        "version": 1,
-        "exported_at": datetime.utcnow().isoformat(),
-        "range": {"start": start_date.isoformat(), "end": end_date.isoformat()},
-        "filters": {"emp": emp, "novf": novf},
-        "attendances": attendances,
-        "summary": data,
-        # opcional (backup extra): config y calendarios
-        "rotation_config": (
-            {"week0_map": rotation_config_get().week0_map, "created_by": rotation_config_get().created_by,
-             "created_at": rotation_config_get().created_at.isoformat()}
-            if rotation_config_get() else None
-        ),
-        "vacations": [
-            {"employee": v.employee, "start_day": v.start_day.isoformat(), "end_day": v.end_day.isoformat()}
-            for v in Vacation.query.order_by(Vacation.employee.asc(), Vacation.start_day.asc()).all()
-        ],
-        "calendar_days": [
-            {"day": cd.day.isoformat(), "holiday_type": cd.holiday_type or ""}
-            for cd in CalendarDay.query.order_by(CalendarDay.day.asc()).all()
-        ]
-    }
-
-    bio = BytesIO()
-    bio.write(json.dumps(payload, ensure_ascii=False, indent=2).encode("utf-8"))
-    bio.seek(0)
-    filename = f"asistencia_backup_{start_date.isoformat()}_{end_date.isoformat()}.json"
-    return send_file(bio, as_attachment=True, download_name=filename, mimetype="application/json")
-
-# ==============================
-# IMPORT ASISTENCIA
-# ==============================
-IMPORT_ATT_HTML = """
-<!doctype html>
-<html lang="es">
-<head><meta charset="utf-8"><title>Import Asistencia</title>{{ base_css|safe }}</head>
-<body style="max-width:950px;">
-  <a href="{{ url_for('asistencia') }}"><- Volver</a>
-  <h2>Importar datos (Excel) - Asistencia</h2>
-
-  <div class="box" style="margin-bottom:12px;">
-    <b>Formato:</b> hoja <code>attendance</code> (y opcional <code>consumptions</code>).<br>
-    Columnas minimas: <code>day</code>, <code>employee</code>, <code>group</code>, <code>morning_in</code>, <code>morning_out</code>,
-    <code>afternoon_in</code>, <code>afternoon_out</code>, <code>novelty</code>, <code>novelty_minutes</code>, <code>notes</code>.
-  </div>
-
-  {% if msg %}<div class="box" style="border-color:#7ad2a4;background:#dff5e6;"><b>{{msg}}</b></div>{% endif %}
-  {% if err %}<div class="box" style="border-color:#ffb866;background:#ffe6d6;"><b>Error:</b> {{err}}</div>{% endif %}
-
-  <form method="post" enctype="multipart/form-data" style="margin-top:12px;">
-    <div class="box">
-      <label><b>Archivo Excel</b></label><br>
-      <input type="file" name="file" accept=".xlsx" required>
-      <br><br>
-      <label><b>Modo</b></label><br>
-      <select name="mode">
-        <option value="skip" selected>Si existe el dia/empleado, NO tocar (skip)</option>
-        <option value="replace">Si existe el dia/empleado, REEMPLAZAR (replace)</option>
-      </select>
-    </div>
-    <br>
-    <button class="btn">Importar</button>
-  </form>
-</body>
-</html>
-"""
-
-@app.route("/import/asistencia", methods=["GET","POST"])
-@login_required
-def import_asistencia():
-    err = None
-    msg = None
-    if request.method == "POST":
-        mode = (request.form.get("mode") or "skip").strip()
-        f = request.files.get("file")
-        if not f:
-            err = "No se recibio archivo."
-        else:
-            try:
-                wb = load_workbook(f, data_only=True)
-                if "attendance" not in wb.sheetnames:
-                    raise ValueError("No existe la hoja 'attendance'.")
-
-                ws = wb["attendance"]
-                rows = list(ws.iter_rows(values_only=True))
-                if len(rows) < 2:
-                    raise ValueError("La hoja 'attendance' no tiene datos.")
-
-                h = [str(x).strip() if x is not None else "" for x in rows[0]]
-                need = ["day","employee","group","morning_in","morning_out","afternoon_in","afternoon_out","novelty","novelty_minutes","notes"]
-                for n in need:
-                    if n not in h:
-                        raise ValueError(f"Falta columna '{n}' en attendance.")
-                idx = {k:i for i,k in enumerate(h)}
-
-                imported = 0
-                replaced = 0
-
-                for r in rows[1:]:
-                    if not r or all(v is None or str(v).strip()=="" for v in r):
-                        continue
-
-                    day_v = r[idx["day"]]
-                    if isinstance(day_v, datetime):
-                        day_v = day_v.date()
-                    elif isinstance(day_v, date):
-                        pass
-                    else:
-                        day_v = date.fromisoformat(str(day_v).strip()[:10])
-
-                    emp = str(r[idx["employee"]]).strip()
-                    if emp not in EMPLOYEES:
-                        continue
-
-                    existing = Attendance.query.filter_by(day=day_v, employee=emp).first()
-                    if existing:
-                        if mode == "skip":
-                            continue
-                        AttendanceConsumption.query.filter_by(attendance_id=existing.id).delete()
-                        db.session.delete(existing)
-                        db.session.flush()
-                        replaced += 1
-
-                    grp = (str(r[idx["group"]]).strip().upper() or "A")
-                    if grp not in ("A","B"):
-                        grp = "A"
-
-                    mi = (str(r[idx["morning_in"]]).strip() if r[idx["morning_in"]] else None)
-                    mo = (str(r[idx["morning_out"]]).strip() if r[idx["morning_out"]] else None)
-                    ai = (str(r[idx["afternoon_in"]]).strip() if r[idx["afternoon_in"]] else None)
-                    ao = (str(r[idx["afternoon_out"]]).strip() if r[idx["afternoon_out"]] else None)
-
-                    nov = (str(r[idx["novelty"]]).strip() if r[idx["novelty"]] else "") or ""
-                    if nov not in NOVELTY_ITEMS:
-                        nov = ""
-
-                    novm = int(r[idx["novelty_minutes"]] or 0)
-
-                    raw_notes_cell = r[idx["notes"]]  # no uses "if cell"
-                    raw_notes = None if raw_notes_cell is None else str(raw_notes_cell).strip()
-
-                    cons, notes_clean = extract_consumptions_and_clean_notes(
-                        raw_notes, max_items=MAX_CONSUMOS
-                    )
-
-                    a = Attendance(
-                        day=day_v,
-                        employee=emp,
-                        group_code=grp,
-                        mode="MANUAL",
-                        morning_in=mi,
-                        morning_out=mo,
-                        afternoon_in=ai,
-                        afternoon_out=ao,
-                        novelty=nov or None,
-                        novelty_minutes=novm,
-                        notes=notes_clean
-                    )
-                    db.session.add(a)
-                    db.session.flush()
-
-                    # Crear consumos detectados
-                    for i, (item, amount) in enumerate(cons, start=1):
-                        db.session.add(
-                            AttendanceConsumption(
-                                attendance_id=a.id,
-                                idx=i,
-                                item=item,
-                                amount=amount
-                            )
-                        )
-
-                    imported += 1
-
-                db.session.commit()
-                backup_caja_local_y_drive()
-                msg = f"Import OK. Registros: {imported}. Reemplazados: {replaced}."
-            except Exception as ex:
-                db.session.rollback()
-                err = str(ex)
-
-    return render_template_string(IMPORT_ATT_HTML, base_css=BASE_CSS, err=err, msg=msg)
-
-IMPORT_ATT_JSON_HTML = """
-<!doctype html>
-<html lang="es">
-<head><meta charset="utf-8"><title>Import Asistencia (JSON)</title>{{ base_css|safe }}</head>
-<body style="max-width:950px;">
-  <a href="{{ url_for('asistencia') }}"><- Volver</a>
-  <h2>Importar Backup JSON - Asistencia</h2>
-
-  <div class="box" style="margin-bottom:12px;">
-    <b>Formato:</b> archivo JSON exportado por "Exportar JSON".<br>
-    <b>Modo skip:</b> si existe (dia+empleado), no lo toca.<br>
-    <b>Modo replace:</b> reemplaza (dia+empleado) y recrea consumos.<br>
-    <span class="muted">Ademas: si el JSON trae vacaciones / feriados / rotacion, se "mergea" (upsert simple).</span>
-  </div>
-
-  {% if msg %}<div class="box" style="border-color:#7ad2a4;background:#dff5e6;"><b>{{msg}}</b></div>{% endif %}
-  {% if err %}<div class="box" style="border-color:#ffb866;background:#ffe6d6;"><b>Error:</b> {{err}}</div>{% endif %}
-
-  <form method="post" enctype="multipart/form-data" style="margin-top:12px;">
-    <div class="box">
-      <label><b>Archivo JSON</b></label><br>
-      <input type="file" name="file" accept=".json" required>
-      <br><br>
-      <label><b>Modo</b></label><br>
-      <select name="mode">
-        <option value="skip" selected>Si existe el dia/empleado, NO tocar (skip)</option>
-        <option value="replace">Si existe el dia/empleado, REEMPLAZAR (replace)</option>
-      </select>
-    </div>
-    <br>
-    <button class="btn">Importar JSON</button>
-  </form>
-</body>
-</html>
-"""
-
-@app.route("/import/asistencia/json", methods=["GET","POST"])
-@login_required
-def import_asistencia_json():
-    err = None
-    msg = None
-
-    if request.method == "POST":
-        mode = (request.form.get("mode") or "skip").strip()
-        f = request.files.get("file")
-        if not f:
-            err = "No se recibio archivo."
-        else:
-            try:
-                payload = json.load(f)
-                if not isinstance(payload, dict) or payload.get("type") != "asistencia_backup":
-                    raise ValueError("JSON invalido: no parece un backup de Asistencia.")
-
-                attendances = payload.get("attendances") or []
-
-                imported = 0
-                replaced = 0
-                skipped = 0
-
-                for a in attendances:
-                    dd = (a.get("day") or "").strip()
-                    emp = (a.get("employee") or "").strip()
-                    if not dd or emp not in EMPLOYEES:
-                        continue
-
-                    day_obj = date.fromisoformat(dd)
-
-                    existing = Attendance.query.filter_by(day=day_obj, employee=emp).first()
-                    if existing:
-                        if mode == "skip":
-                            skipped += 1
-                            continue
-                        AttendanceConsumption.query.filter_by(attendance_id=existing.id).delete()
-                        db.session.delete(existing)
-                        db.session.flush()
-                        replaced += 1
-
-                    grp = (a.get("group_code") or "A").strip().upper()
-                    if grp not in ("A","B"):
-                        grp = "A"
-
-                    nov = (a.get("novelty") or "").strip()
-                    if nov and nov not in NOVELTY_ITEMS:
-                        nov = ""
-
-                    row = Attendance(
-                        day=day_obj,
-                        employee=emp,
-                        group_code=grp,
-                        mode=(a.get("mode") or "MANUAL"),
-                        morning_in=a.get("morning_in"),
-                        morning_out=a.get("morning_out"),
-                        afternoon_in=a.get("afternoon_in"),
-                        afternoon_out=a.get("afternoon_out"),
-                        novelty=nov or None,
-                        novelty_minutes=int(a.get("novelty_minutes") or 0),
-                        notes=(a.get("notes") or None),
-                    )
-                    db.session.add(row)
-                    db.session.flush()
-
-                    cons = a.get("consumptions") or []
-                    for c in cons:
-                        idx = int(c.get("idx") or 0)
-                        if idx <= 0:
-                            continue
-                        db.session.add(AttendanceConsumption(
-                            attendance_id=row.id,
-                            idx=idx,
-                            item=(c.get("item") or None),
-                            amount=int(c.get("amount") or 0)
-                        ))
-
-                    imported += 1
-
-                # merge extras (no pisa todo, solo upsert simple)
-                rc = payload.get("rotation_config")
-                if rc and isinstance(rc, dict) and rc.get("week0_map"):
-                    # guardamos como nueva config (la mas nueva manda)
-                    db.session.add(RotationConfig(
-                        week0_map=str(rc.get("week0_map")),
-                        created_by=(rc.get("created_by") or "import-json")
-                    ))
-
-                vacs = payload.get("vacations") or []
-                for v in vacs:
-                    emp = (v.get("employee") or "").strip()
-                    sd = (v.get("start_day") or "").strip()
-                    ed = (v.get("end_day") or "").strip()
-                    if emp not in EMPLOYEES or not sd or not ed:
-                        continue
-                    sd2 = date.fromisoformat(sd)
-                    ed2 = date.fromisoformat(ed)
-                    exists = Vacation.query.filter_by(employee=emp, start_day=sd2, end_day=ed2).first()
-                    if not exists:
-                        db.session.add(Vacation(employee=emp, start_day=sd2, end_day=ed2))
-
-                cds = payload.get("calendar_days") or []
-                for cd in cds:
-                    dd = (cd.get("day") or "").strip()
-                    if not dd:
-                        continue
-                    d2 = date.fromisoformat(dd)
-                    ht = (cd.get("holiday_type") or "").strip().upper()
-                    if ht not in ("", "LABORABLE", "NO_LABORABLE"):
-                        ht = ""
-                    set_holiday_type(d2, ht)
-
-                db.session.commit()
-                backup_caja_local_y_drive()
-                msg = f"Import JSON OK. Registros: {imported}. Reemplazados: {replaced}. Omitidos (skip): {skipped}."
-            except Exception as ex:
-                db.session.rollback()
-                err = str(ex)
-
-    return render_template_string(IMPORT_ATT_JSON_HTML, base_css=BASE_CSS, err=err, msg=msg)
+# Las rutas/UI de Asistencia viven en routes/attendance_routes.py y
+# routes/attendance_io_routes.py. La lógica core histórica permanece
+# temporalmente arriba hasta completar su migración con pruebas de paridad.
 
 # ==============================
 # MAIN
