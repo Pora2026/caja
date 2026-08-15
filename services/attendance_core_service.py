@@ -24,9 +24,6 @@ class AttendanceCoreService:
         sick_limit_min_per_month,
         max_consumos,
         novelty_items,
-        time_to_min,
-        diff_minutes,
-        fmt_minutes,
     ):
         self.db = db
         self.Attendance = Attendance
@@ -43,9 +40,46 @@ class AttendanceCoreService:
         self.SICK_LIMIT_MIN_PER_MONTH = sick_limit_min_per_month
         self.MAX_CONSUMOS = max_consumos
         self.NOVELTY_ITEMS = novelty_items
-        self.time_to_min = time_to_min
-        self.diff_minutes = diff_minutes
-        self.fmt_minutes = fmt_minutes
+
+    def valid_time_str(self, t: str) -> bool:
+        if not t:
+            return True
+        if len(t) != 5 or t[2] != ":":
+            return False
+        hh, mm = t.split(":")
+        if not (hh.isdigit() and mm.isdigit()):
+            return False
+        h = int(hh)
+        m = int(mm)
+        return 0 <= h <= 23 and 0 <= m <= 59
+
+    def time_to_min(self, t: str) -> Optional[int]:
+        if not t or not self.valid_time_str(t):
+            return None
+        hh, mm = map(int, t.split(":"))
+        return hh * 60 + mm
+
+    def diff_minutes(self, t_in: str, t_out: str):
+        mi = self.time_to_min(t_in)
+        mo = self.time_to_min(t_out)
+        if mi is None or mo is None:
+            return None
+        return mo - mi
+
+    def fmt_minutes(self, m):
+        if m is None:
+            return "-"
+        sign = "-" if m < 0 else ""
+        m = abs(int(m))
+        return f"{sign}{m//60:02d}:{m%60:02d}"
+
+    def emp_key(self, name: str) -> str:
+        return (
+            name.lower()
+            .replace("a", "a").replace("e", "e").replace("i", "i")
+            .replace("o", "o").replace("u", "u")
+            .replace(" ", "_")
+        )
 
     def _parse_amount_to_int(self, s: str) -> int:
         s = (s or '').strip()
@@ -215,14 +249,66 @@ class AttendanceCoreService:
         exp = self.expected_times_for_group(g, d)
         jornada_min = self.jornada_min_for_day(d)
         hday = (self.get_holiday_type(d) or '').upper().strip()
-
         if a.novelty == 'Vacaciones' or self.is_vacation(emp, d):
             return {'total_worked_min': jornada_min, 'payable_min': jornada_min, 'tardy_min': 0, 'rp_unpaid_min': 0, 'sick_unpaid_min': 0, 'warnings': ['Vacaciones'], 'group': g, 'exp': exp}
         if a.novelty == 'Inasistencia':
             return {'total_worked_min': 0, 'payable_min': 0, 'tardy_min': 0, 'rp_unpaid_min': 0, 'sick_unpaid_min': 0, 'warnings': ['Inasistencia'], 'group': g, 'exp': exp}
         if a.novelty == 'Delivery':
             return {'total_worked_min': 0, 'payable_min': 0, 'tardy_min': 0, 'rp_unpaid_min': 0, 'sick_unpaid_min': 0, 'warnings': ['Delivery (pago aparte)'], 'group': g, 'exp': exp}
-
+        if a.morning_in or a.morning_out:
+            mi = a.morning_in or exp.get('morning_in')
+            mo = a.morning_out or exp.get('morning_out')
+            mm = self.diff_minutes(mi, mo) if mi and mo else None
+        else:
+            mm = 0
+        if a.afternoon_in or a.afternoon_out:
+            ai = a.afternoon_in or exp.get('afternoon_in')
+            ao = a.afternoon_out or exp.get('afternoon_out')
+            ma = self.diff_minutes(ai, ao) if ai and ao else None
+        else:
+            ma = 0
+        total_worked = 0
+        for v in (mm, ma):
+            if v is None:
+                continue
+            if v > 0:
+                total_worked += v
+        if not (a.morning_in or a.morning_out or a.afternoon_in or a.afternoon_out):
+            total_worked = jornada_min
+        tardy_min = 0
+        exp_in = self.time_to_min(exp.get('morning_in') or '')
+        real_in = self.time_to_min(a.morning_in or (exp.get('morning_in') or ''))
+        if exp_in is not None and real_in is not None:
+            tardy_min = max(0, real_in - exp_in)
+        payable = max(0, total_worked)
+        rp_unpaid = 0
+        sick_unpaid = 0
+        if a.novelty == 'Razones particulares':
+            req = int(a.novelty_minutes or 0)
+            used_excluding_today = max(0, self.monthly_used_minutes(emp, d, 'Razones particulares') - req)
+            remaining = max(0, self.RP_LIMIT_MIN_PER_MONTH - used_excluding_today)
+            unpaid = max(0, req - remaining)
+            rp_unpaid = unpaid
+            if unpaid > 0:
+                warnings.append(f'! Excede RP: {unpaid} min NO pagos')
+            payable = max(0, payable - unpaid)
+        if a.novelty == 'Enfermedad':
+            req = int(a.novelty_minutes or 0)
+            used_excluding_today = max(0, self.monthly_used_minutes(emp, d, 'Enfermedad') - req)
+            remaining = max(0, self.SICK_LIMIT_MIN_PER_MONTH - used_excluding_today)
+            unpaid = max(0, req - remaining)
+            sick_unpaid = unpaid
+            if unpaid > 0:
+                warnings.append(f'! Excede Enfermedad: {unpaid} min NO pagos')
+            payable = max(0, payable - unpaid)
+        if a.novelty == 'Curso':
+            warnings.append('Curso')
+        if a.novelty == 'Tardanza' and tardy_min > 0:
+            warnings.append(f'Tardanza: {tardy_min} min')
+        if payable < jornada_min and (not (a.novelty or '').strip()):
+            warnings.append('! Faltan horas: carga novedad')
+        if payable > jornada_min and (not (a.notes or '').strip()):
+            warnings.append('! Horas extra: justifica en notas')
         if a.morning_in or a.morning_out:
             mi = a.morning_in or (exp.get('morning_in') or '')
             mo = a.morning_out or (exp.get('morning_out') or '')
@@ -243,16 +329,20 @@ class AttendanceCoreService:
                 total_worked += v
         if not (a.morning_in or a.morning_out or a.afternoon_in or a.afternoon_out):
             total_worked = jornada_min
-
         exp_start = exp.get('morning_in') or exp.get('afternoon_in') or ''
-        real_start = a.morning_in or exp_start if exp.get('morning_in') else (a.afternoon_in or exp_start if exp.get('afternoon_in') else None)
+        real_start = None
+        if exp.get('morning_in'):
+            real_start = a.morning_in or exp_start
+        elif exp.get('afternoon_in'):
+            real_start = a.afternoon_in or exp_start
         exp_in = self.time_to_min(exp_start)
         real_in = self.time_to_min(real_start or '')
-        tardy_min = max(0, real_in - exp_in) if exp_in is not None and real_in is not None else 0
+        tardy_min = 0
+        if exp_in is not None and real_in is not None:
+            tardy_min = max(0, real_in - exp_in)
         payable = max(0, int(total_worked))
         rp_unpaid = 0
         sick_unpaid = 0
-
         if a.novelty == 'Razones particulares':
             req = int(a.novelty_minutes or 0)
             used_excluding_today = max(0, self.monthly_used_minutes(emp, d, 'Razones particulares') - req)
@@ -281,10 +371,12 @@ class AttendanceCoreService:
         elif hday == 'NO_LABORABLE':
             payable = int(jornada_min)
             warnings.append('Feriado no laborable: paga normal')
-        if total_worked < jornada_min and total_worked > 0 and not (a.novelty or '').strip():
-            warnings.append('! Menos horas: carga una Novedad')
-        if total_worked > jornada_min and not (a.notes or '').strip():
-            warnings.append('! Horas extra: carga Nota')
+        if total_worked < jornada_min:
+            if total_worked > 0 and (not (a.novelty or '').strip()):
+                warnings.append('! Menos horas: carga una Novedad')
+        if total_worked > jornada_min:
+            if not (a.notes or '').strip():
+                warnings.append('! Horas extra: carga Nota')
         return {'total_worked_min': total_worked, 'payable_min': payable, 'tardy_min': tardy_min, 'rp_unpaid_min': rp_unpaid, 'sick_unpaid_min': sick_unpaid, 'warnings': warnings, 'group': g, 'exp': exp}
 
     def consumptions_summary_for_attendance(self, att_id: int) -> Tuple[int, str]:

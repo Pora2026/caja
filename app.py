@@ -1,10 +1,10 @@
 import os
 import json
+import re
 from functools import wraps
 from io import BytesIO
 from datetime import date, datetime, timedelta, UTC
 from typing import Optional, Tuple
-from types import SimpleNamespace
 
 from services.backup_service import perform_backup
 from services.caja_service import (
@@ -22,6 +22,7 @@ from services.caja_flow_service import (
     is_placeholder_shift as caja_is_placeholder_shift,
     get_caja_summary as caja_get_caja_summary,
 )
+from services.attendance_core_service import AttendanceCoreService
 from services.delivery_service import (
     DELIVERY_SHIFT_PRESETS,
     delivery_hours_decimal as delivery_calc_hours_decimal,
@@ -169,6 +170,7 @@ MAX_CONSUMOS = 5
 
 # Asistencia - jornada fija y grupos
 JORNADA_MIN = 9 * 60 + 10  # 09:10 => 550 min
+SATURDAY_MIN = 5 * 60 + 5      # 05:05 => 305 min
 
 GROUP_A = {
     "morning_in": "07:55",
@@ -427,32 +429,7 @@ try:
 except Exception:
     pass
 
-def valid_time_str(t: str) -> bool:
-    if not t:
-        return True
-    if len(t) != 5 or t[2] != ":":
-        return False
-    hh, mm = t.split(":")
-    if not (hh.isdigit() and mm.isdigit()):
-        return False
-    h = int(hh); m = int(mm)
-    return 0 <= h <= 23 and 0 <= m <= 59
-
-def time_to_min(t: str) -> Optional[int]:
-    if not t or not valid_time_str(t):
-        return None
-    hh, mm = map(int, t.split(":"))
-    return hh * 60 + mm
-
-def diff_minutes(t_in: str, t_out: str):
-    mi = time_to_min(t_in)
-    mo = time_to_min(t_out)
-    if mi is None or mo is None:
-        return None
-    return mo - mi
-
-# Wrappers de compatibilidad: los helpers horarios generales de Asistencia
-# permanecen en app.py. La logica exclusiva de delivery vive en su servicio.
+# Wrappers de compatibilidad: la logica exclusiva de delivery vive en su servicio.
 def delivery_hours_decimal(hour_in: Optional[str], hour_out: Optional[str]) -> float:
     return delivery_calc_hours_decimal(hour_in, hour_out)
 
@@ -464,97 +441,6 @@ def build_delivery_payload(shift_row: Shift) -> dict:
         shift_row.hour_in,
         shift_row.hour_out,
     )
-
-def fmt_minutes(m):
-    if m is None:
-        return "-"
-    sign = "-" if m < 0 else ""
-    m = abs(int(m))
-    return f"{sign}{m//60:02d}:{m%60:02d}"
-
-def emp_key(name: str) -> str:
-    return (
-        name.lower()
-        .replace("a","a").replace("e","e").replace("i","i")
-        .replace("o","o").replace("u","u")
-        .replace(" ", "_")
-    )
-import re
-
-def _parse_amount_to_int(s: str) -> int:
-    # "$40.000" / "$40,000" / "$40000" -> 40000
-    s = (s or "").strip()
-    s = s.replace(".", "").replace(",", "")
-    digits = re.findall(r"\d+", s)
-    return int("".join(digits)) if digits else 0
-
-def extract_consumptions_from_notes(notes: str, max_items: int = 5):
-    """
-    Detecta patrones tipo: 'lata $790', 'adelanto $40.000'
-    Separadores permitidos entre items: '/', '|', ','
-    Devuelve: [(item, amount_int), ...]
-    """
-    if not notes:
-        return []
-    txt = str(notes).strip()
-    if "$" not in txt:
-        return []
-
-    parts = re.split(r"[\/\|,]+", txt)
-    out = []
-    for p in parts:
-        p = p.strip()
-        if "$" not in p:
-            continue
-
-        m = re.search(r"(?P<item>.*?)(\$)\s*(?P<amt>[\d\.\,]+)", p)
-        if not m:
-            continue
-
-        item = (m.group("item") or "").strip() or "Consumo"
-        amt = _parse_amount_to_int(m.group("amt"))
-        if amt <= 0:
-            continue
-
-        out.append((item[:120], amt))
-        if len(out) >= max_items:
-            break
-
-    return out
-def extract_consumptions_and_clean_notes(notes: str, max_items: int = 5):
-    """
-    Devuelve (consumos, notes_limpias)
-    - consumos: [(item, amount_int), ...]
-    - notes_limpias: texto sin los $monto (mantiene lo descriptivo)
-    """
-    if notes is None:
-        return [], None
-
-    txt = str(notes).strip()
-    if txt == "":
-        return [], None
-
-    cons = extract_consumptions_from_notes(txt, max_items=max_items)
-    if not cons:
-        return [], txt
-
-    # limpiar: remover "$ 12.345" del texto pero dejar el item
-    cleaned_parts = []
-    parts = re.split(r"[\/\|,]+", txt)
-
-    for p in parts:
-        p = p.strip()
-        if "$" in p:
-            # borra el "$123" (con puntos/comas) y espacios alrededor
-            p2 = re.sub(r"\$\s*[\d\.\,]+", "", p).strip()
-            if p2:
-                cleaned_parts.append(p2)
-        else:
-            if p:
-                cleaned_parts.append(p)
-
-    notes_clean = " / ".join(cleaned_parts).strip()
-    return cons, (notes_clean if notes_clean else None)
 
 # ==============================
 # CAJA UTILS
@@ -624,367 +510,6 @@ def can_edit_close(u: User, close_row: ShiftClose) -> bool:
     if not u or not close_row:
         return False
     return True
-
-# ==============================
-# ASISTENCIA: GRUPOS / VACACIONES / CUPOS
-# ==============================
-def week_monday(d: date) -> date:
-    return d - timedelta(days=d.weekday())
-
-def rotation_config_get() -> Optional[RotationConfig]:
-    return RotationConfig.query.order_by(RotationConfig.id.desc()).first()
-
-def parse_week0_map(s: str) -> dict:
-    m = {}
-    if not s:
-        return m
-    parts = [p.strip() for p in s.split(",") if p.strip()]
-    for p in parts:
-        if ":" in p:
-            emp, g = p.split(":", 1)
-            emp = emp.strip()
-            g = g.strip().upper()
-            if emp and g in ("A","B"):
-                m[emp] = g
-    return m
-
-def make_week0_map_str(m: dict) -> str:
-    out = []
-    for emp in EMPLOYEES:
-        g = (m.get(emp) or "A").upper()
-        if g not in ("A","B"):
-            g = "A"
-        out.append(f"{emp}:{g}")
-    return ",".join(out)
-
-def group_for_employee_on_day(emp: str, d: date) -> str:
-    cfg = rotation_config_get()
-    if not cfg or not cfg.week0_map:
-        return "A"
-    week0 = parse_week0_map(cfg.week0_map)
-    base = week0.get(emp, "A")
-    base = base if base in ("A","B") else "A"
-    monday = week_monday(d)
-    monday0 = week_monday(cfg.created_at.date())
-    weeks = (monday - monday0).days // 7
-    if weeks % 2 == 0:
-        return base
-    return "B" if base == "A" else "A"
-
-def expected_times_for_group(g: str, d: Optional[date]=None):
-    # Monday-Friday: normal groups
-    if d is not None and d.weekday() == 5:
-        # Saturday: reduced schedule 05:05.
-        # Group A works in the morning, Group B works in the afternoon.
-        if g == "A":
-            return {
-                "morning_in": "07:55",
-                "morning_out": "13:00",
-                "afternoon_in": "",
-                "afternoon_out": "",
-            }
-        return {
-            "morning_in": "",
-            "morning_out": "",
-            "afternoon_in": "15:55",
-            "afternoon_out": "21:00",
-        }
-
-    return GROUP_A if g == "A" else GROUP_B
-
-def is_vacation(emp: str, d: date) -> bool:
-    v = Vacation.query.filter(
-        Vacation.employee == emp,
-        Vacation.start_day <= d,
-        Vacation.end_day >= d
-    ).first()
-    return bool(v)
-
-def month_range(d: date) -> Tuple[date, date]:
-    start = d.replace(day=1)
-    if start.month == 12:
-        end = date(start.year + 1, 1, 1) - timedelta(days=1)
-    else:
-        end = date(start.year, start.month + 1, 1) - timedelta(days=1)
-    return start, end
-SATURDAY_MIN = 5 * 60 + 5  # 05:05 => 305 min
-
-def jornada_min_for_day(d: date) -> int:
-    # 0=lunes ... 5=sabado ... 6=domingo
-    if d.weekday() == 5:
-        return SATURDAY_MIN
-    return JORNADA_MIN
-
-def get_holiday_type(d: date) -> str:
-    row = CalendarDay.query.filter_by(day=d).first()
-    return (row.holiday_type or "") if row else ""
-
-def set_holiday_type(d: date, htype: str):
-    row = CalendarDay.query.filter_by(day=d).first()
-    if not row:
-        row = CalendarDay(day=d, holiday_type=htype or "")
-        db.session.add(row)
-    else:
-        row.holiday_type = htype or ""
-
-def monthly_used_minutes(emp: str, d: date, novelty_name: str) -> int:
-    start, end = month_range(d)
-    q = Attendance.query.filter(
-        Attendance.employee == emp,
-        Attendance.day >= start,
-        Attendance.day <= end,
-        Attendance.novelty == novelty_name
-    ).all()
-    return sum(int(a.novelty_minutes or 0) for a in q)
-def compute_work_minutes_and_flags(a) -> dict:
-    emp = a.employee
-    d = a.day
-    warnings = []
-
-    g = a.group_code or group_for_employee_on_day(emp, d)
-    exp = expected_times_for_group(g, d)  # OJO: tu funcion ya recibe (g,d)
-    jornada_min = jornada_min_for_day(d)
-    hday = (get_holiday_type(d) or "").upper().strip()  # "", "LABORABLE", "NO_LABORABLE"
-
-    # Vacaciones (tabla Vacation o novedad)
-    if a.novelty == "Vacaciones" or is_vacation(emp, d):
-        return {
-            "total_worked_min": jornada_min,
-            "payable_min": jornada_min,
-            "tardy_min": 0,
-            "rp_unpaid_min": 0,
-            "sick_unpaid_min": 0,
-            "warnings": ["Vacaciones"],
-            "group": g,
-            "exp": exp,
-        }
-
-    # Inasistencia
-    if a.novelty == "Inasistencia":
-        return {
-            "total_worked_min": 0,
-            "payable_min": 0,
-            "tardy_min": 0,
-            "rp_unpaid_min": 0,
-            "sick_unpaid_min": 0,
-            "warnings": ["Inasistencia"],
-            "group": g,
-            "exp": exp,
-        }
-
-    # Delivery (pago aparte) - no computa horas
-    if a.novelty == "Delivery":
-        return {
-            "total_worked_min": 0,
-            "payable_min": 0,
-            "tardy_min": 0,
-            "rp_unpaid_min": 0,
-            "sick_unpaid_min": 0,
-            "warnings": ["Delivery (pago aparte)"],
-            "group": g,
-            "exp": exp,
-        }
-
-    # =========================
-    # Calculo de minutos trabajados
-    # =========================
-
-    # Manana
-    if a.morning_in or a.morning_out:
-        mi = a.morning_in or exp.get("morning_in")
-        mo = a.morning_out or exp.get("morning_out")
-        mm = diff_minutes(mi, mo) if (mi and mo) else None
-    else:
-        mm = 0
-
-    # Tarde
-    if a.afternoon_in or a.afternoon_out:
-        ai = a.afternoon_in or exp.get("afternoon_in")
-        ao = a.afternoon_out or exp.get("afternoon_out")
-        ma = diff_minutes(ai, ao) if (ai and ao) else None
-    else:
-        ma = 0
-
-    total_worked = 0
-    for v in (mm, ma):
-        if v is None:
-            continue
-        if v > 0:
-            total_worked += v
-
-    # Si no cargo nada (ni manana ni tarde), asumimos jornada completa
-    if not (a.morning_in or a.morning_out or a.afternoon_in or a.afternoon_out):
-        total_worked = jornada_min
-
-    # =========================
-    # Tardanza (contra horario esperado)
-    # =========================
-    tardy_min = 0
-    exp_in = time_to_min(exp.get("morning_in") or "")
-    real_in = time_to_min(a.morning_in or (exp.get("morning_in") or ""))
-    if exp_in is not None and real_in is not None:
-        tardy_min = max(0, real_in - exp_in)
-
-    payable = max(0, total_worked)
-
-    # =========================
-    # Reglas de cupos / descuentos
-    # =========================
-    rp_unpaid = 0
-    sick_unpaid = 0
-
-    if a.novelty == "Razones particulares":
-        req = int(a.novelty_minutes or 0)
-        used_excluding_today = max(0, monthly_used_minutes(emp, d, "Razones particulares") - req)
-        remaining = max(0, RP_LIMIT_MIN_PER_MONTH - used_excluding_today)
-        unpaid = max(0, req - remaining)
-        rp_unpaid = unpaid
-        if unpaid > 0:
-            warnings.append(f"! Excede RP: {unpaid} min NO pagos")
-        payable = max(0, payable - unpaid)
-
-    if a.novelty == "Enfermedad":
-        req = int(a.novelty_minutes or 0)
-        used_excluding_today = max(0, monthly_used_minutes(emp, d, "Enfermedad") - req)
-        remaining = max(0, SICK_LIMIT_MIN_PER_MONTH - used_excluding_today)
-        unpaid = max(0, req - remaining)
-        sick_unpaid = unpaid
-        if unpaid > 0:
-            warnings.append(f"! Excede Enfermedad: {unpaid} min NO pagos")
-        payable = max(0, payable - unpaid)
-
-    if a.novelty == "Curso":
-        warnings.append("Curso")
-
-    if a.novelty == "Tardanza" and tardy_min > 0:
-        warnings.append(f"Tardanza: {tardy_min} min")
-
-    # =========================
-    # Validaciones "de gestion" (avisos)
-    # =========================
-    # Si faltan horas y no hay novedad -> warning
-    if payable < jornada_min and not (a.novelty or "").strip():
-        warnings.append("! Faltan horas: carga novedad")
-
-    # Si sobran horas y no hay notas -> warning
-    if payable > jornada_min and not (a.notes or "").strip():
-        warnings.append("! Horas extra: justifica en notas")
-
-    # Manana
-    if a.morning_in or a.morning_out:
-        mi = a.morning_in or (exp.get("morning_in") or "")
-        mo = a.morning_out or (exp.get("morning_out") or "")
-        mm = diff_minutes(mi, mo)
-    else:
-        mm = 0
-
-    # Tarde
-    if a.afternoon_in or a.afternoon_out:
-        ai = a.afternoon_in or (exp.get("afternoon_in") or "")
-        ao = a.afternoon_out or (exp.get("afternoon_out") or "")
-        ma = diff_minutes(ai, ao)
-    else:
-        ma = 0
-
-    # Sumar solo minutos positivos
-    total_worked = 0
-    for v in (mm, ma):
-        if v is None:
-            continue
-        if v > 0:
-            total_worked += v
-
-    # Si no cargo nada en ningun bloque, asumimos jornada completa del dia
-    if not (a.morning_in or a.morning_out or a.afternoon_in or a.afternoon_out):
-        total_worked = jornada_min
-
-    # Tardanza: contra el inicio esperado del bloque que corresponda
-    exp_start = exp.get("morning_in") or exp.get("afternoon_in") or ""
-    real_start = None
-    if exp.get("morning_in"):
-        real_start = a.morning_in or exp_start
-    elif exp.get("afternoon_in"):
-        real_start = a.afternoon_in or exp_start
-
-    exp_in = time_to_min(exp_start)
-    real_in = time_to_min(real_start or "")
-    tardy_min = 0
-    if exp_in is not None and real_in is not None:
-        tardy_min = max(0, real_in - exp_in)
-
-    payable = max(0, int(total_worked))
-
-    rp_unpaid = 0
-    sick_unpaid = 0
-
-    if a.novelty == "Razones particulares":
-        req = int(a.novelty_minutes or 0)
-        used_excluding_today = max(0, monthly_used_minutes(emp, d, "Razones particulares") - req)
-        remaining = max(0, RP_LIMIT_MIN_PER_MONTH - used_excluding_today)
-        unpaid = max(0, req - remaining)
-        rp_unpaid = unpaid
-        if unpaid > 0:
-            warnings.append(f"! Excede RP: {unpaid} min NO pagos")
-        payable = max(0, payable - unpaid)
-
-    if a.novelty == "Enfermedad":
-        req = int(a.novelty_minutes or 0)
-        used_excluding_today = max(0, monthly_used_minutes(emp, d, "Enfermedad") - req)
-        remaining = max(0, SICK_LIMIT_MIN_PER_MONTH - used_excluding_today)
-        unpaid = max(0, req - remaining)
-        sick_unpaid = unpaid
-        if unpaid > 0:
-            warnings.append(f"! Excede Enfermedad: {unpaid} min NO pagos")
-        payable = max(0, payable - unpaid)
-
-    if a.novelty == "Curso":
-        warnings.append("Curso")
-
-    if a.novelty == "Tardanza" and tardy_min > 0:
-        warnings.append(f"Tardanza: {tardy_min} min")
-
-    # Reglas de feriado
-    if hday == "LABORABLE":
-        payable = int(payable) * 2
-        warnings.append("Feriado laborable: paga x2")
-    elif hday == "NO_LABORABLE":
-        payable = int(jornada_min)
-        warnings.append("Feriado no laborable: paga normal")
-
-    # Reglas de control: menos horas => debe haber novedad
-    if total_worked < jornada_min:
-        if total_worked > 0 and not (a.novelty or "").strip():
-            warnings.append("! Menos horas: carga una Novedad")
-
-    # Mas horas => debe haber nota
-    if total_worked > jornada_min:
-        if not (a.notes or "").strip():
-            warnings.append("! Horas extra: carga Nota")
-
-    return {
-        "total_worked_min": total_worked,
-        "payable_min": payable,
-        "tardy_min": tardy_min,
-        "rp_unpaid_min": rp_unpaid,
-        "sick_unpaid_min": sick_unpaid,
-        "warnings": warnings,
-        "group": g,
-        "exp": exp,
-    }
-
-def consumptions_summary_for_attendance(att_id: int) -> Tuple[int, str]:
-    cons = (
-        AttendanceConsumption.query
-        .filter_by(attendance_id=att_id)
-        .order_by(AttendanceConsumption.idx.asc())
-        .all()
-    )
-    total = sum(int(c.amount or 0) for c in cons)
-    items = [c.item for c in cons if c.item]
-    items_txt = ", ".join(items[:4])
-    if len(items) > 4:
-        items_txt += "..."
-    return total, items_txt
 
 # ==============================
 # BASE CSS
@@ -1428,99 +953,24 @@ register_mobile_routes(
 
 
 # ==============================
-# REGISTRO CENTRAL DE RUTAS DE ASISTENCIA
+# REGISTRO CENTRAL DE ASISTENCIA
 # ==============================
-# Adaptador transicional: usa los helpers históricos de app.py para evitar
-# cualquier cambio funcional durante la extracción de rutas. En un paso
-# posterior se migrará esta lógica a AttendanceCoreService con pruebas de
-# paridad específicas.
-attendance_service_compat = SimpleNamespace(
-    emp_key=emp_key,
-    rotation_config_get=rotation_config_get,
-    parse_week0_map=parse_week0_map,
-    make_week0_map_str=make_week0_map_str,
-    group_for_employee_on_day=group_for_employee_on_day,
-    expected_times_for_group=expected_times_for_group,
-    is_vacation=is_vacation,
-    jornada_min_for_day=jornada_min_for_day,
-    get_holiday_type=get_holiday_type,
-    set_holiday_type=set_holiday_type,
-    compute_work_minutes_and_flags=compute_work_minutes_and_flags,
-    consumptions_summary_for_attendance=consumptions_summary_for_attendance,
-    attendance_summary_rows=None,
-    fmt_minutes=fmt_minutes,
-    diff_minutes=diff_minutes,
-)
-
-# La función de resumen histórico sigue en app.py en este paso.
-def _attendance_summary_rows_compat(start, end, employee, novf):
-    q = Attendance.query.filter(
-        Attendance.day >= start,
-        Attendance.day <= end,
-    )
-    if employee and employee != "ALL":
-        q = q.filter(Attendance.employee == employee)
-
-    q = q.order_by(
-        Attendance.day.desc(),
-        Attendance.employee.asc(),
-    )
-
-    rows = []
-    for attendance_row in q.all():
-        vac = (
-            is_vacation(attendance_row.employee, attendance_row.day)
-            or attendance_row.novelty == "Vacaciones"
-        )
-        novelty_display = (
-            "Vacaciones"
-            if vac
-            else (attendance_row.novelty or "")
-        )
-
-        if novf and novf != "ALL" and novelty_display != novf:
-            continue
-
-        group = (
-            attendance_row.group_code
-            or group_for_employee_on_day(
-                attendance_row.employee,
-                attendance_row.day,
-            )
-        )
-        expected = expected_times_for_group(
-            group,
-            attendance_row.day,
-        )
-
-        morning_in = attendance_row.morning_in or expected["morning_in"]
-        morning_out = attendance_row.morning_out or expected["morning_out"]
-        afternoon_in = attendance_row.afternoon_in or expected["afternoon_in"]
-        afternoon_out = attendance_row.afternoon_out or expected["afternoon_out"]
-
-        calc = compute_work_minutes_and_flags(attendance_row)
-        cons_total, cons_items = consumptions_summary_for_attendance(
-            attendance_row.id
-        )
-
-        rows.append({
-            "day": attendance_row.day.isoformat(),
-            "employee": attendance_row.employee,
-            "group": group,
-            "morning": f"{morning_in}-{morning_out}".strip("-"),
-            "afternoon": f"{afternoon_in}-{afternoon_out}".strip("-"),
-            "payable": fmt_minutes(calc["payable_min"]),
-            "novelty": novelty_display,
-            "notes": attendance_row.notes or "",
-            "cons_total": cons_total,
-            "cons_items": cons_items,
-        })
-
-    return rows
-
-
-attendance_service_compat.attendance_summary_rows = (
-    _attendance_summary_rows_compat
+attendance_service = AttendanceCoreService(
+    db=db,
+    Attendance=Attendance,
+    AttendanceConsumption=AttendanceConsumption,
+    RotationConfig=RotationConfig,
+    Vacation=Vacation,
+    CalendarDay=CalendarDay,
+    employees=EMPLOYEES,
+    group_a=GROUP_A,
+    group_b=GROUP_B,
+    jornada_min=JORNADA_MIN,
+    saturday_min=SATURDAY_MIN,
+    rp_limit_min_per_month=RP_LIMIT_MIN_PER_MONTH,
+    sick_limit_min_per_month=SICK_LIMIT_MIN_PER_MONTH,
+    max_consumos=MAX_CONSUMOS,
+    novelty_items=NOVELTY_ITEMS,
 )
 
 register_attendance_routes(
@@ -1537,7 +987,6 @@ register_attendance_routes(
     parse_range_params=parse_range_params,
     safe_int=safe_int,
     safe_float=safe_float,
-    valid_time_str=valid_time_str,
     Attendance=Attendance,
     AttendanceConsumption=AttendanceConsumption,
     RotationConfig=RotationConfig,
@@ -1547,7 +996,7 @@ register_attendance_routes(
     NOVELTY_ITEMS=NOVELTY_ITEMS,
     GROUP_A=GROUP_A,
     GROUP_B=GROUP_B,
-    attendance_service=attendance_service_compat,
+    attendance_service=attendance_service,
     BASE_CSS=BASE_CSS,
 )
 
@@ -1565,7 +1014,7 @@ register_attendance_io_routes(
     datetime_cls=datetime,
     date_cls=date,
     parse_range_params=parse_range_params,
-    attendance_summary_rows=_attendance_summary_rows_compat,
+    attendance_service=attendance_service,
     backup_caja_local_y_drive=backup_caja_local_y_drive,
     safe_int=safe_int,
     EMPLOYEES=EMPLOYEES,
@@ -1576,8 +1025,6 @@ register_attendance_io_routes(
     RotationConfig=RotationConfig,
     Vacation=Vacation,
     CalendarDay=CalendarDay,
-    set_holiday_type=set_holiday_type,
-    extract_consumptions_and_clean_notes=extract_consumptions_and_clean_notes,
     BASE_CSS=BASE_CSS,
 )
 

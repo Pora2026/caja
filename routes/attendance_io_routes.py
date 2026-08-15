@@ -15,7 +15,7 @@ def register_attendance_io_routes(
     datetime_cls,
     date_cls,
     parse_range_params,
-    attendance_summary_rows,
+    attendance_service,
     backup_caja_local_y_drive,
     safe_int,
     EMPLOYEES,
@@ -26,8 +26,6 @@ def register_attendance_io_routes(
     RotationConfig,
     Vacation,
     CalendarDay,
-    set_holiday_type,
-    extract_consumptions_and_clean_notes,
     BASE_CSS,
 ):
     IMPORT_ATT_HTML = """
@@ -102,7 +100,7 @@ def register_attendance_io_routes(
 """
 
     def _rotation_config_get():
-        return RotationConfig.query.order_by(RotationConfig.id.desc()).first()
+        return attendance_service.rotation_config_get()
 
     @app.route("/asistencia/export/excel")
     @login_required
@@ -110,7 +108,7 @@ def register_attendance_io_routes(
         emp = request.args.get("emp") or "ALL"
         novf = request.args.get("novf") or "ALL"
         start_date, end_date = parse_range_params(request.args.get("start"), request.args.get("end"))
-        data = attendance_summary_rows(start_date, end_date, emp, novf)
+        data = attendance_service.attendance_summary_rows(start_date, end_date, emp, novf)
 
         wb = Workbook()
         ws = wb.active
@@ -142,7 +140,7 @@ def register_attendance_io_routes(
         novf = request.args.get("novf") or "ALL"
         start_date, end_date = parse_range_params(request.args.get("start"), request.args.get("end"))
 
-        data = attendance_summary_rows(start_date, end_date, emp, novf)
+        data = attendance_service.attendance_summary_rows(start_date, end_date, emp, novf)
 
         q = Attendance.query.filter(Attendance.day >= start_date, Attendance.day <= end_date)
         if emp != "ALL":
@@ -280,7 +278,7 @@ def register_attendance_io_routes(
                         raw_notes_cell = r[idx["notes"]]
                         raw_notes = None if raw_notes_cell is None else str(raw_notes_cell).strip()
 
-                        cons, notes_clean = extract_consumptions_and_clean_notes(
+                        cons, notes_clean = attendance_service.extract_consumptions_and_clean_notes(
                             raw_notes, max_items=MAX_CONSUMOS
                         )
 
@@ -429,7 +427,7 @@ def register_attendance_io_routes(
                         ht = (cd.get("holiday_type") or "").strip().upper()
                         if ht not in ("", "LABORABLE", "NO_LABORABLE"):
                             ht = ""
-                        set_holiday_type(d2, ht)
+                        attendance_service.set_holiday_type(d2, ht)
 
                     db.session.commit()
                     backup_caja_local_y_drive()

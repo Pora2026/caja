@@ -446,7 +446,6 @@ def register_attendance_routes(
     parse_range_params,
     safe_int,
     safe_float,
-    valid_time_str,
     Attendance,
     AttendanceConsumption,
     RotationConfig,
@@ -583,7 +582,7 @@ def register_attendance_routes(
 
                     def get_post_time(field_name: str) -> Optional[str]:
                         v = (request.form.get(field_name) or '').strip()
-                        if v and not valid_time_str(v):
+                        if v and not attendance_service.valid_time_str(v):
                             raise ValueError(f'Hora invalida en {emp_name}: {v}')
                         return v or None
 

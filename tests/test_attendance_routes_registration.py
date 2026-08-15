@@ -1,8 +1,10 @@
 import ast
+import re
 import unittest
 from pathlib import Path
 
-from app import app, attendance_service_compat
+from app import app, attendance_service
+from services.attendance_core_service import AttendanceCoreService
 
 
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
@@ -94,44 +96,51 @@ class AttendanceRoutesRegistrationTests(unittest.TestCase):
             all(count == 1 for count in endpoint_counts.values())
         )
 
-    def test_core_attendance_helpers_remain_legacy_for_this_step(self):
+    def test_real_attendance_service_replaces_compat_adapter(self):
         content = (PROJECT_ROOT / "app.py").read_text(encoding="utf-8")
 
-        # Esta prueba es deliberada: este paso mueve rutas, no modifica
-        # todavía la lógica horaria/salarial.
-        self.assertIn(
-            "def compute_work_minutes_and_flags(a) -> dict:",
-            content,
-        )
-        self.assertIn(
-            "compute_work_minutes_and_flags=compute_work_minutes_and_flags",
-            content,
-        )
-        self.assertIn("def time_to_min(t: str)", content)
-        self.assertIn("def diff_minutes(t_in: str, t_out: str)", content)
+        self.assertIsInstance(attendance_service, AttendanceCoreService)
+        self.assertNotIn("attendance_service_compat", content)
+        self.assertNotIn("SimpleNamespace", content)
+        self.assertIn("AttendanceCoreService(", content)
 
-    def test_attendance_service_adapter_has_every_required_helper(self):
-        source = (
-            PROJECT_ROOT / "routes" / "attendance_routes.py"
-        ).read_text(encoding="utf-8")
+        legacy_defs = (
+            "def time_to_min(",
+            "def diff_minutes(",
+            "def compute_work_minutes_and_flags(",
+            "def group_for_employee_on_day(",
+            "def attendance_summary_rows(",
+        )
+        for definition in legacy_defs:
+            self.assertNotIn(definition, content)
 
-        import re
-        required = set(
-            re.findall(
-                r"attendance_service\.([A-Za-z_][A-Za-z0-9_]*)",
-                source,
+    def test_service_has_every_helper_used_by_attendance_routes(self):
+        required = set()
+
+        for relative_path in (
+            "routes/attendance_routes.py",
+            "routes/attendance_io_routes.py",
+        ):
+            source = (PROJECT_ROOT / relative_path).read_text(
+                encoding="utf-8"
             )
-        )
+            required.update(
+                re.findall(
+                    r"attendance_service\.([A-Za-z_][A-Za-z0-9_]*)",
+                    source,
+                )
+            )
+
         missing = sorted(
             name
             for name in required
-            if not hasattr(attendance_service_compat, name)
+            if not hasattr(attendance_service, name)
         )
 
         self.assertEqual(
             missing,
             [],
-            f"Helpers faltantes en attendance_service_compat: {missing}",
+            f"Helpers faltantes en AttendanceCoreService: {missing}",
         )
 
 
