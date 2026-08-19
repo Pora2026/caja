@@ -4,9 +4,34 @@ import json
 import re
 from datetime import date, datetime
 from io import BytesIO
+from typing import Optional
 
-from flask import abort, redirect, render_template_string, request, send_file, url_for
+from flask import (
+    abort,
+    redirect,
+    render_template_string,
+    request,
+    send_file,
+    url_for,
+)
 from openpyxl import Workbook, load_workbook
+
+
+def _resolve_imported_retirado(shift_data: dict, close_data: dict | None = None) -> int:
+    """Devuelve el valor que debe guardarse en Shift.sales_cash (retirado)."""
+    if "retirado" in shift_data:
+        return max(0, int(shift_data.get("retirado") or 0))
+
+    if close_data and "withdrawn_cash" in close_data:
+        return max(0, int(close_data.get("withdrawn_cash") or 0))
+
+    sales_cash = int(shift_data.get("sales_cash") or 0)
+
+    if "cash_final" in shift_data:
+        cash_final = int(shift_data.get("cash_final") or 0)
+        return max(0, sales_cash - cash_final)
+
+    return max(0, sales_cash)
 
 
 def register_caja_routes(
@@ -34,17 +59,47 @@ def register_caja_routes(
     BASE_CSS,
     DELIVERY_SHIFT_PRESETS,
     build_delivery_payload,
-    sanitize_delivery_payload,
+    delivery_sanitize_payload,
     expenses_total,
     cash_bruto,
     calc_ingreso_bruto,
     calc_ingreso_neto,
     calc_ending_calc,
     get_locked_opening_cash,
-    is_placeholder_shift,
-    get_caja_summary,
     can_edit_close,
+    caja_get_caja_summary,
+    caja_expenses_total,
+    caja_calc_ingreso_bruto,
+    caja_calc_ingreso_neto,
+    caja_cash_bruto,
+    caja_is_placeholder_shift,
 ):
+    def get_caja_summary(
+        limit=200,
+        start: Optional[date] = None,
+        end: Optional[date] = None,
+        turn: str = "ALL",
+        responsible: str = "ALL",
+    ):
+        return caja_get_caja_summary(
+            db,
+            Shift,
+            ShiftClose,
+            CashExpense,
+            limit=limit,
+            start=start,
+            end=end,
+            turn=turn,
+            responsible=responsible,
+            weekday_es=weekday_es,
+            responsible_name=responsible_name,
+            turn_names=TURN_NAMES,
+            expenses_total=caja_expenses_total,
+            calc_ingreso_bruto=caja_calc_ingreso_bruto,
+            calc_ingreso_neto=caja_calc_ingreso_neto,
+            cash_bruto=caja_cash_bruto,
+        )
+
     CAJA_INDEX_HTML = """
     <!doctype html>
     <html lang="es">
@@ -377,7 +432,7 @@ def register_caja_routes(
       <div class="row" style="align-items:flex-start;">
         <div style="min-width:280px;">
           <label><b>Retirado (Efectivo total)</b></label><br>
-          <input type="number" min="0" value="{{s.sales_cash}}" {{'disabled' if s.status=='CLOSED' else ''}} id="retirado_input">
+          <input type="number" name="sales_cash" min="0" value="{{s.sales_cash}}" {{'disabled' if s.status=='CLOSED' else ''}} id="retirado_input">
           <div class="muted" style="margin-top:6px;">
             Efectivo bruto (auto): <b id="ef_bruto_lbl">{{ (s.sales_cash + (close.ending_cash if close else 0))|money }}</b><br>
             Efectivo neto (auto): <b id="ef_neto_lbl">{{ (s.sales_cash - s.opening_cash)|money }}</b>
@@ -386,7 +441,7 @@ def register_caja_routes(
 
         <div style="min-width:320px;">
           <label><b>Caja final (efectivo que queda en la caja)</b></label><br>
-          <input type="number" min="0" value="{{ (close.ending_cash if close else 0) }}" {{'disabled' if s.status=='CLOSED' else ''}} id="caja_final_input">
+          <input type="number" name="cash_final" min="0" value="{{ (close.ending_cash if close else 0) }}" {{'disabled' if s.status=='CLOSED' else ''}} id="caja_final_input">
           <div class="muted" style="margin-top:6px;">
             (Se carga manualmente)
           </div>
@@ -404,7 +459,7 @@ def register_caja_routes(
         </div>
         <div>
           Ventas Rappi:<br>
-          <input type="number" min="0" value="{{s.sales_rappi}}" {{'disabled' if s.status=='CLOSED' else ''}} id="rappi_input">
+          <input type="number" name="sales_rappi" min="0" value="{{s.sales_rappi}}" {{'disabled' if s.status=='CLOSED' else ''}} id="rappi_input">
         </div>
       </div>
     </div>
@@ -571,13 +626,13 @@ def register_caja_routes(
         </div>
       </div>
     {% else %}
-      <form method="post" action="{{ url_for('close_shift', id=s.id, d=d) }}" style="margin-top:14px;" id="saveForm" onsubmit="return prepareSaveForm();">
+      <form method="post" action="{{ url_for('close_shift', id=s.id, d=d) }}" style="margin-top:14px;" id="saveForm">
         <input type="hidden" name="sales_cash" id="h_sales_cash">
         <input type="hidden" name="cash_final" id="h_cash_final">
         <input type="hidden" name="sales_mp" id="h_sales_mp">
         <input type="hidden" name="sales_pya" id="h_sales_pya">
         <input type="hidden" name="sales_rappi" id="h_sales_rappi">
-        <button type="submit" class="btn" style="margin-top:10px;">Guardar registro</button>
+        <button class="btn" style="margin-top:10px;">Guardar registro</button>
       </form>
 
       <script>
@@ -614,7 +669,7 @@ def register_caja_routes(
         function fmtMoney(n){
           try{ n = parseInt(n,10); }catch(e){ n = 0; }
           if(isNaN(n)) n = 0;
-          const s = n.toString().replace(/\\B(?=(\\d{3})+(?!\\d))/g, ".");
+          const s = n.toString().replace(/\B(?=(\d{3})+(?!\d))/g, ".");
           return "$ " + s;
         }
 
@@ -916,16 +971,16 @@ def register_caja_routes(
         recalcDeliveryCalc();
         loadDraft();
         recalc();
-        
-        function prepareSaveForm(){
+
+        // Submit: enviar valores actuales
+        document.getElementById("saveForm").addEventListener("submit", (e) => {
           document.getElementById("h_sales_cash").value = toInt(retiradoEl.value);
           document.getElementById("h_cash_final").value = toInt(cajaFinalEl.value);
           document.getElementById("h_sales_mp").value = toInt(mpEl.value);
           document.getElementById("h_sales_pya").value = toInt(pyaEl.value);
           document.getElementById("h_sales_rappi").value = toInt(rappiEl.value);
-          try{ localStorage.removeItem("caja_draft_"+sid); }catch(e){}
-          return true;
-        }
+          // no borramos draft: por si vuelve atras
+        });
       </script>
 
     {% endif %}
@@ -1034,7 +1089,7 @@ def register_caja_routes(
       </div>
 
       <div class="box">
-        
+    
         <h3>Cierre</h3>
         <div class="row">
           <div>
@@ -1075,46 +1130,7 @@ def register_caja_routes(
 
 
     def is_placeholder_shift(s: "Shift") -> bool:
-        """Devuelve True si el turno existe en BD pero en la practica esta 'vacio'
-        (tipico de importaciones/placeholder): todo en 0, sin egresos, y (si existe) cierre vacio.
-        En ese caso, en el panel principal lo tratamos como NO ABIERTO para mostrar el boton 'Abrir'.
-        """
-        if not s:
-            return True
-
-        # Solo consideramos placeholder a turnos CERRADOS en cero (evita ocultar un turno abierto recien iniciado).
-        if (s.status or "").upper() != "CLOSED":
-            return False
-
-        nums = [
-            int(s.opening_cash or 0),
-            int(s.sales_cash or 0),
-            int(s.sales_mp or 0),
-            int(s.sales_pya or 0),
-            int(s.sales_rappi or 0),
-            int(getattr(s, "sales_apps", 0) or 0),
-        ]
-        if any(v != 0 for v in nums):
-            return False
-
-        # Si tiene egresos, NO es placeholder
-        if CashExpense.query.filter_by(shift_id=s.id).first():
-            return False
-
-        c = ShiftClose.query.filter_by(shift_id=s.id).first()
-        if c:
-            close_nums = [
-                int(c.withdrawn_cash or 0),
-                int(c.ending_calc or 0),
-                int(c.ending_cash or 0),
-                int(c.difference or 0),
-            ]
-            if any(v != 0 for v in close_nums):
-                return False
-            if (c.note or "").strip():
-                return False
-
-        return True
+        return caja_is_placeholder_shift(s, CashExpense, ShiftClose)
 
 
     @app.route("/caja")
@@ -1157,7 +1173,7 @@ def register_caja_routes(
             if s.status == "CLOSED":
                 c = closes.get(s.id)
                 cash_final = int(getattr(c, 'ending_cash', 0) or 0) if c else 0
-                eg = expenses_total(s.id, CashExpense)
+                eg = expenses_total(s.id)
                 ventas_netas_map[s.id] = int(calc_ingreso_neto(s, egresos=eg, cash_final=cash_final))
                 c = closes.get(s.id)
                 efectivo_disp_map[s.id] = int(s.sales_cash or 0)
@@ -1304,7 +1320,7 @@ def register_caja_routes(
         expenses = CashExpense.query.filter_by(shift_id=id).order_by(CashExpense.created_at.asc()).all()
         close_row = ShiftClose.query.filter_by(shift_id=id).first()
 
-        egresos_total = expenses_total(id, CashExpense)
+        egresos_total = expenses_total(id)
         cash_final = int(getattr(close_row, 'ending_cash', 0) or 0) if close_row else 0
         ingreso_bruto = calc_ingreso_bruto(s, egresos_total, cash_final=cash_final)
         ingreso_neto = calc_ingreso_neto(s, egresos=egresos_total, cash_final=cash_final)
@@ -1334,28 +1350,6 @@ def register_caja_routes(
             delivery_shift_presets_json=json.dumps(DELIVERY_SHIFT_PRESETS)
         )
 
-    def valid_time_str(value: str) -> bool:
-        value = (value or "").strip()
-        if not re.fullmatch(r"\d{2}:\d{2}", value):
-            return False
-        hh, mm = value.split(":")
-        try:
-            h = int(hh)
-            m = int(mm)
-        except Exception:
-            return False
-        return 0 <= h <= 23 and 0 <= m <= 59
-
-    def delivery_hours_decimal(hour_in: str, hour_out: str) -> float:
-        if not valid_time_str(hour_in) or not valid_time_str(hour_out):
-            return 0.0
-        ih, im = [int(x) for x in hour_in.split(":")]
-        oh, om = [int(x) for x in hour_out.split(":")]
-        minutes = (oh * 60 + om) - (ih * 60 + im)
-        if minutes <= 0:
-            return 0.0
-        return round(minutes / 60.0, 2)
-
     @app.route("/caja/shift/<int:id>/delivery_draft", methods=["POST"])
     @login_required
     def save_delivery_draft(id):
@@ -1364,63 +1358,18 @@ def register_caja_routes(
             return {"ok": False, "error": "Turno cerrado"}, 400
 
         payload = request.get_json(silent=True) or {}
-        hour_shift = (payload.get("hour_shift") or "MORNING").strip().upper()
-        if hour_shift not in DELIVERY_SHIFT_PRESETS:
-            hour_shift = "MORNING"
-
-        hour_in = (payload.get("hour_in") or "").strip()
-        hour_out = (payload.get("hour_out") or "").strip()
-        if hour_in and not valid_time_str(hour_in):
-            return {"ok": False, "error": "Hora de entrada invalida"}, 400
-        if hour_out and not valid_time_str(hour_out):
-            return {"ok": False, "error": "Hora de salida invalida"}, 400
-
-        rates = payload.get("rates") if isinstance(payload.get("rates"), list) else [1500, 2000, 2500, 3000, 2500]
-        qtys = payload.get("qtys") if isinstance(payload.get("qtys"), list) else [0, 0, 0, 0, 0]
-        rates = (rates + [0, 0, 0, 0, 0])[:5]
-        qtys = (qtys + [0, 0, 0, 0, 0])[:5]
-
-        safe_rates = []
-        for v in rates:
-            try:
-                safe_rates.append(int(float(v or 0)))
-            except Exception:
-                safe_rates.append(0)
-
-        hours_qty = delivery_hours_decimal(hour_in, hour_out)
-        safe_qtys = []
-        for i, v in enumerate(qtys):
-            if i == 4:
-                safe_qtys.append(hours_qty)
-            else:
-                try:
-                    safe_qtys.append(int(float(v or 0)))
-                except Exception:
-                    safe_qtys.append(0)
-
         try:
-            consume_amount = int(float(payload.get("consume_amount") or 0))
-        except Exception:
-            consume_amount = 0
-        consume_note = str(payload.get("consume_note") or "")[:200]
+            clean_payload = delivery_sanitize_payload(payload)
+        except ValueError as ex:
+            return {"ok": False, "error": str(ex)}, 400
 
-        clean_payload = {
-            "rates": safe_rates,
-            "qtys": safe_qtys,
-            "consume_amount": consume_amount,
-            "consume_note": consume_note,
-            "hour_shift": hour_shift,
-            "hour_in": hour_in,
-            "hour_out": hour_out,
-        }
-
-        s.hour_shift = hour_shift
-        s.hour_in = hour_in or None
-        s.hour_out = hour_out or None
+        s.hour_shift = clean_payload["hour_shift"]
+        s.hour_in = clean_payload["hour_in"] or None
+        s.hour_out = clean_payload["hour_out"] or None
         s.delivery_data_json = json.dumps(clean_payload, ensure_ascii=False)
         db.session.commit()
         backup_caja_local_y_drive()
-        return {"ok": True, "hours": safe_qtys[4]}
+        return {"ok": True, "hours": clean_payload["qtys"][4]}
 
     @app.route("/caja/shift/<int:id>/sales", methods=["POST"])
     @login_required
@@ -1508,7 +1457,7 @@ def register_caja_routes(
         s.closed_at = datetime.utcnow()
         db.session.add(c)
         db.session.commit()
-        backup_caja_local_y_drive()
+        backup_caja_local_y_drive(force=True)
         return redirect(url_for("caja_index", d=d))
 
 
@@ -1635,17 +1584,7 @@ def register_caja_routes(
     @app.route("/caja/export/excel")
     @login_required
     def export_excel():
-        data = get_caja_summary(
-            limit=10000,
-            weekday_es=weekday_es,
-            responsible_name=responsible_name,
-            turn_names=TURN_NAMES,
-            expenses_total=expenses_total,
-            calc_ingreso_bruto=calc_ingreso_bruto,
-            calc_ingreso_neto=calc_ingreso_neto,
-            cash_bruto=cash_bruto,
-        )
-
+        data = get_caja_summary(limit=10000)
         wb = Workbook()
         ws = wb.active
         ws.title = "Cierres"
@@ -1668,13 +1607,9 @@ def register_caja_routes(
         wb.save(bio)
         bio.seek(0)
         filename = f"cierres_caja_{date.today().isoformat()}.xlsx"
-        return send_file(
-            bio,
-            as_attachment=True,
-            download_name=filename,
-            mimetype="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
-        )
-
+        return send_file(bio, as_attachment=True, download_name=filename,
+                         mimetype="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")
+                     
     @app.route("/caja/export/json")
     @login_required
     def export_caja_json():
@@ -2071,7 +2006,8 @@ def register_caja_routes(
                                 except Exception:
                                     pass
                             responsible = "Bernardo"
-                        sales_cash = int(s.get("sales_cash") or 0)
+                        cdata = close_map.get((dd, tt))
+                        sales_cash = _resolve_imported_retirado(s, cdata)
                         sales_mp = int(s.get("sales_mp") or 0)
                         sales_pya = int(s.get("sales_pya") or 0)
                         sales_rappi = int(s.get("sales_rappi") or 0)
@@ -2135,7 +2071,6 @@ def register_caja_routes(
                                 ))
 
                         # cierre (si existe en JSON). Si no, lo calculamos.
-                        cdata = close_map.get((dd, tt))
                         if shift_status == "CLOSED":
                             if cdata:
                                 withdrawn = int(cdata.get("withdrawn_cash") or 0)
@@ -2183,8 +2118,4 @@ def register_caja_routes(
                     err = str(ex)
 
         return render_template_string(IMPORT_CAJA_JSON_HTML, base_css=BASE_CSS, err=err, msg=msg)
-
-    # ============================================================
-    # =====================  ASISTENCIA (UI)  =====================
-    # ============================================================
 

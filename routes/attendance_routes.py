@@ -1,87 +1,115 @@
 from __future__ import annotations
 
-from datetime import date
+from datetime import date, timedelta
 from typing import Optional
 
 ATT_CONFIG_HTML = """
 <!doctype html>
 <html lang="es">
-<head><meta charset="utf-8"><title>Config Asistencia</title>{{ base_css|safe }}</head>
-<body style="max-width:1000px;">
+<head>
+<meta charset="utf-8">
+<title>Configuracion Asistencia</title>
+{{ base_css|safe }}
+<style>
+  body{max-width:1050px;}
+  .config-grid{display:grid;grid-template-columns:1fr;gap:16px;}
+  .inline-form{display:flex;gap:8px;align-items:center;flex-wrap:wrap;}
+  .name-input{min-width:220px;}
+  .danger{border-color:#d92d20;}
+  .muted-row{opacity:.72;}
+</style>
+</head>
+<body>
   <a href="{{ url_for('asistencia') }}"><- Volver</a>
-  <h2>Configurar grupos / vacaciones</h2>
-
-  <div class="box">
-    <b>Horarios por grupo</b><br>
-    <span class="muted">
-      <b>Grupo A:</b> {{ga.morning_in}}-{{ga.morning_out}} / {{ga.afternoon_in}}-{{ga.afternoon_out}}<br>
-      <b>Grupo B:</b> {{gb.morning_in}}-{{gb.morning_out}} / {{gb.afternoon_in}}-{{gb.afternoon_out}}
-    </span>
-  </div>
+  <h2>Configuracion de Asistencia</h2>
 
   {% if msg %}<div class="box" style="border-color:#7ad2a4;background:#dff5e6;"><b>{{msg}}</b></div>{% endif %}
   {% if err %}<div class="box" style="border-color:#ffb866;background:#ffe6d6;"><b>Error:</b> {{err}}</div>{% endif %}
 
-  <h3>Rotacion semanal (A/B)</h3>
-  <div class="box">
-    <p class="muted">
-      Rotacion automatica semanal (AB).<br>
-      {% if cfg_exists %}
-        <b>Edicion:</b> solo Admin puede modificar configuracion existente.
-      {% else %}
-        <b>Inicial:</b> cualquier usuario puede configurar por primera vez.
-      {% endif %}
-    </p>
-    <form method="post">
-      <input type="hidden" name="action" value="set_rotation">
-      <table>
-        <tr><th>Empleado</th><th>Grupo (Semana base)</th></tr>
-        {% for e in employees %}
+  <div class="config-grid">
+    <div class="box">
+      <h3 style="margin-top:0;">Colaboradores</h3>
+      <p class="muted">
+        Eliminar da de baja al colaborador de la operacion diaria, pero conserva
+        sus asistencias, consumos y adelantos historicos.
+      </p>
+
+      <form method="post" class="inline-form" style="margin:12px 0 16px;">
+        <input type="hidden" name="action" value="add_collaborator">
+        <input class="name-input" name="name" maxlength="50" required placeholder="Nombre del nuevo colaborador">
+        <button class="btn">+ Agregar colaborador</button>
+      </form>
+
+      <table style="width:100%;">
+        <tr><th>Colaborador</th><th>Acciones</th></tr>
+        {% for u in active_collaborators %}
         <tr>
-          <td><b>{{e}}</b></td>
           <td>
-            <select name="g_{{e}}" {% if lock_rotation %}disabled{% endif %}>
-              <option value="A" {% if week0.get(e,'A')=='A' %}selected{% endif %}>A</option>
-              <option value="B" {% if week0.get(e,'A')=='B' %}selected{% endif %}>B</option>
-            </select>
+            <form method="post" class="inline-form">
+              <input type="hidden" name="action" value="rename_collaborator">
+              <input type="hidden" name="user_id" value="{{u.id}}">
+              <input class="name-input" name="name" maxlength="50" required value="{{u.username}}">
+              <button class="btn">Guardar nombre</button>
+            </form>
+          </td>
+          <td>
+            <form method="post" style="display:inline;" onsubmit="return confirm('Eliminar a {{u.username}} de la operacion diaria? Su historial se conservara.');">
+              <input type="hidden" name="action" value="deactivate_collaborator">
+              <input type="hidden" name="user_id" value="{{u.id}}">
+              <button class="btn danger">Eliminar</button>
+            </form>
+          </td>
+        </tr>
+        {% endfor %}
+        {% if not active_collaborators %}
+        <tr><td colspan="2" class="muted">No hay colaboradores activos.</td></tr>
+        {% endif %}
+      </table>
+
+      {% if inactive_collaborators %}
+      <h4 style="margin-bottom:8px;">Eliminados</h4>
+      <table style="width:100%;">
+        <tr><th>Colaborador</th><th>Accion</th></tr>
+        {% for u in inactive_collaborators %}
+        <tr class="muted-row">
+          <td>{{u.username}}</td>
+          <td>
+            <form method="post" style="display:inline;">
+              <input type="hidden" name="action" value="reactivate_collaborator">
+              <input type="hidden" name="user_id" value="{{u.id}}">
+              <button class="btn">Restaurar</button>
+            </form>
           </td>
         </tr>
         {% endfor %}
       </table>
-      <br>
-      <button class="btn" {% if lock_rotation %}disabled{% endif %}>Guardar rotacion</button>
-      {% if lock_rotation %}
-        <div class="muted">Solo Admin puede editar esta configuracion.</div>
       {% endif %}
-    </form>
-  </div>
+    </div>
 
-  <h3>Vacaciones (pre-carga)</h3>
-  <div class="box">
-    <form method="post" style="display:flex; gap:10px; flex-wrap:wrap; align-items:end;">
-      <input type="hidden" name="action" value="add_vac">
-      <div>
-        <label class="muted">Empleado</label><br>
-        <select name="emp">
-          {% for e in employees %}<option value="{{e}}">{{e}}</option>{% endfor %}
-        </select>
-      </div>
-      <div>
-        <label class="muted">Desde</label><br>
-        <input type="date" name="start" required>
-      </div>
-      <div>
-        <label class="muted">Hasta</label><br>
-        <input type="date" name="end" required>
-      </div>
-      <div>
-        <button class="btn">Agregar</button>
-      </div>
-    </form>
+    <div class="box">
+      <h3 style="margin-top:0;">Vacaciones</h3>
+      <form method="post" style="display:flex; gap:10px; flex-wrap:wrap; align-items:end;">
+        <input type="hidden" name="action" value="add_vac">
+        <div>
+          <label class="muted">Colaborador</label><br>
+          <select name="emp" required>
+            {% for e in employees %}<option value="{{e}}">{{e}}</option>{% endfor %}
+          </select>
+        </div>
+        <div>
+          <label class="muted">Desde</label><br>
+          <input type="date" name="start" required>
+        </div>
+        <div>
+          <label class="muted">Hasta</label><br>
+          <input type="date" name="end" required>
+        </div>
+        <div><button class="btn">Agregar</button></div>
+      </form>
 
-    <table style="margin-top:12px;">
-      <tr><th>Empleado</th><th>Desde</th><th>Hasta</th><th>Accion</th></tr>
-      {% for v in vacations %}
+      <table style="margin-top:12px;width:100%;">
+        <tr><th>Colaborador</th><th>Desde</th><th>Hasta</th><th>Accion</th></tr>
+        {% for v in vacations %}
         <tr>
           <td>{{v.employee}}</td>
           <td>{{v.start_day}}</td>
@@ -94,13 +122,225 @@ ATT_CONFIG_HTML = """
             </form>
           </td>
         </tr>
-      {% endfor %}
-      {% if not vacations %}
+        {% endfor %}
+        {% if not vacations %}
         <tr><td colspan="4" class="muted">Sin vacaciones configuradas.</td></tr>
-      {% endif %}
-    </table>
+        {% endif %}
+      </table>
+    </div>
+  </div>
+</body>
+</html>
+"""
+
+WEEKLY_SCHEDULE_HTML = """
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<title>Horarios semanales</title>
+{{ base_css|safe }}
+<style>
+  body{max-width:1250px;}
+  th,td{padding:9px 10px;vertical-align:middle;text-align:center;}
+  .employee-cell{text-align:left;font-weight:700;min-width:140px;}
+  .period-cell{text-align:left;min-width:135px;font-weight:700;}
+  .time{width:105px;}
+  .layout{min-width:110px;}
+  .week-nav,.toolbar{display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin:12px 0;}
+  .subrow td{border-top:1px dashed #ddd;}
+  .planned-ok{font-weight:700;}
+  .planned-warn{font-weight:700;color:#b42318;}
+  .hint{font-size:.82em;color:#777;font-weight:400;}
+  .sat-time{font-weight:700;white-space:nowrap;}
+</style>
+</head>
+<body>
+  <a href="{{ url_for('asistencia', d=week_monday.isoformat()) }}"><- Volver a Asistencia</a>
+  <h2>Horarios semanales</h2>
+
+  {% if err %}<div class="box" style="border-color:#ffb866;background:#ffe6d6;"><b>Error:</b> {{err}}</div>{% endif %}
+  {% if msg %}<div class="box" style="border-color:#7ad2a4;background:#dff5e6;"><b>{{msg}}</b></div>{% endif %}
+
+  <div class="week-nav">
+    <a class="btn" href="{{ url_for('attendance_weekly_schedule', week=prev_week) }}"><- Semana anterior</a>
+    <b>{{week_label}}</b>
+    <a class="btn" href="{{ url_for('attendance_weekly_schedule', week=next_week) }}">Semana siguiente -></a>
   </div>
 
+  {% if using_previous_draft %}
+  <div class="box">
+    Esta semana todavía no está confirmada. Se propone la configuración de la
+    semana anterior. Podés mantenerla o cambiar sólo lo necesario.
+  </div>
+  {% endif %}
+
+  <div class="toolbar">
+    <form method="post" style="display:inline;">
+      <input type="hidden" name="action" value="copy_previous">
+      <input type="hidden" name="week" value="{{week_monday.isoformat()}}">
+      <button class="btn" type="submit">Mantener semana anterior</button>
+    </form>
+  </div>
+
+  <form method="post" id="weekly-form">
+    <input type="hidden" name="action" value="save_week">
+    <input type="hidden" name="week" value="{{week_monday.isoformat()}}">
+
+    <table style="width:100%;">
+      <tr>
+        <th>Colaborador</th>
+        <th>Día</th>
+        <th>Tipo / Turno</th>
+        <th>Entrada 1</th>
+        <th>Salida 1</th>
+        <th>Entrada 2</th>
+        <th>Salida 2</th>
+        <th>Hs. plan</th>
+      </tr>
+
+      {% for emp in employee_rows %}
+      <tr>
+        <td rowspan="2" class="employee-cell">{{emp.username}}</td>
+        <td class="period-cell">
+          Lunes a Viernes
+          <div class="hint">Horario base semanal</div>
+        </td>
+        <td>
+          <select class="layout" name="u{{emp.id}}_weekday_layout"
+                  data-key="u{{emp.id}}" onchange="toggleWeekday(this); updateWeekdayPlan('{{emp.id}}');">
+            <option value="CORTADO" {% if emp.weekday.layout=='CORTADO' %}selected{% endif %}>Cortado</option>
+            <option value="CORRIDO" {% if emp.weekday.layout=='CORRIDO' %}selected{% endif %}>Corrido</option>
+          </select>
+        </td>
+        <td><input class="time" type="time" name="u{{emp.id}}_weekday_mi" id="weekday-mi-{{emp.id}}" value="{{emp.weekday.morning_in}}" oninput="updateWeekdayPlan('{{emp.id}}')" required></td>
+        <td><input class="time" type="time" name="u{{emp.id}}_weekday_mo" id="weekday-mo-{{emp.id}}" value="{{emp.weekday.morning_out}}" oninput="updateWeekdayPlan('{{emp.id}}')" required></td>
+        <td><input class="time weekday-second-u{{emp.id}}" type="time" name="u{{emp.id}}_weekday_ai" id="weekday-ai-{{emp.id}}" value="{{emp.weekday.afternoon_in}}" oninput="updateWeekdayPlan('{{emp.id}}')"></td>
+        <td><input class="time weekday-second-u{{emp.id}}" type="time" name="u{{emp.id}}_weekday_ao" id="weekday-ao-{{emp.id}}" value="{{emp.weekday.afternoon_out}}" oninput="updateWeekdayPlan('{{emp.id}}')"></td>
+        <td id="weekday-plan-cell-{{emp.id}}" class="planned-ok">
+          <span id="weekday-plan-{{emp.id}}">{{emp.weekday.display_time}}</span>
+          <div id="weekday-plan-hint-{{emp.id}}" class="hint"
+               {% if not emp.weekday.compensated %}style="display:none;"{% endif %}>compensado</div>
+        </td>
+      </tr>
+
+      <tr class="subrow">
+        <td class="period-cell">Sábado</td>
+        <td>
+          <select class="layout saturday-shift" name="u{{emp.id}}_saturday_shift"
+                  data-id="{{emp.id}}" onchange="updateSaturday(this)">
+            <option value="OFF" {% if emp.saturday.shift=='OFF' %}selected{% endif %}>-</option>
+            <option value="MORNING" {% if emp.saturday.shift=='MORNING' %}selected{% endif %}>Mañana</option>
+            <option value="AFTERNOON" {% if emp.saturday.shift=='AFTERNOON' %}selected{% endif %}>Tarde</option>
+          </select>
+        </td>
+        <td colspan="4" class="sat-time" id="sat-time-{{emp.id}}">
+          {{emp.saturday.time_label}}
+        </td>
+        <td class="planned-ok" id="sat-plan-{{emp.id}}">{{emp.saturday.planned_time}}</td>
+      </tr>
+      {% endfor %}
+    </table>
+
+    <br>
+    <button class="btn" type="submit">Guardar semana</button>
+  </form>
+
+<script>
+function timeToMinutes(value){
+  if (!value || !value.includes(":")) return null;
+  const parts = value.split(":");
+  const h = parseInt(parts[0], 10);
+  const m = parseInt(parts[1], 10);
+  if (Number.isNaN(h) || Number.isNaN(m)) return null;
+  return h * 60 + m;
+}
+
+function formatMinutes(total){
+  total = Math.max(0, total || 0);
+  const h = Math.floor(total / 60);
+  const m = total % 60;
+  return String(h).padStart(2, "0") + ":" + String(m).padStart(2, "0");
+}
+
+function updateWeekdayPlan(id){
+  const layoutSelect = document.querySelector(
+    'select[name="u' + id + '_weekday_layout"]'
+  );
+  if (!layoutSelect) return;
+
+  const mi = timeToMinutes(document.getElementById("weekday-mi-" + id).value);
+  const mo = timeToMinutes(document.getElementById("weekday-mo-" + id).value);
+  const aiEl = document.getElementById("weekday-ai-" + id);
+  const aoEl = document.getElementById("weekday-ao-" + id);
+  const ai = timeToMinutes(aiEl.value);
+  const ao = timeToMinutes(aoEl.value);
+
+  let total = 0;
+  if (mi !== null && mo !== null && mo > mi) {
+    total += mo - mi;
+  }
+
+  if (
+    layoutSelect.value === "CORTADO"
+    && ai !== null
+    && ao !== null
+    && ao > ai
+  ) {
+    total += ao - ai;
+  }
+
+  const text = document.getElementById("weekday-plan-" + id);
+  const cell = document.getElementById("weekday-plan-cell-" + id);
+  const hint = document.getElementById("weekday-plan-hint-" + id);
+
+  const compensated =
+    layoutSelect.value === "CORRIDO" && total === 545;
+  const displayTotal = total + (compensated ? 5 : 0);
+
+  text.textContent = formatMinutes(displayTotal);
+  cell.classList.remove("planned-warn");
+  cell.classList.add("planned-ok");
+  hint.textContent = "compensado";
+  hint.style.display = compensated ? "block" : "none";
+}
+
+function toggleWeekday(select){
+  const key = select.dataset.key;
+  const id = key.replace(/^u/, "");
+  const isCorrido = select.value === "CORRIDO";
+  document.querySelectorAll(".weekday-second-" + key).forEach(el => {
+    el.disabled = isCorrido;
+    if (isCorrido) el.value = "";
+  });
+  updateWeekdayPlan(id);
+}
+
+function updateSaturday(select){
+  const id = select.dataset.id;
+  const target = document.getElementById("sat-time-" + id);
+  const plan = document.getElementById("sat-plan-" + id);
+
+  if (select.value === "OFF") {
+    target.textContent = "-";
+    plan.textContent = "00:00";
+  } else if (select.value === "AFTERNOON") {
+    target.textContent = "15:55 → 21:00";
+    plan.textContent = "05:05";
+  } else {
+    target.textContent = "07:55 → 13:00";
+    plan.textContent = "05:05";
+  }
+}
+
+window.addEventListener("load", () => {
+  document.querySelectorAll("select.layout[data-key]").forEach(select => {
+    toggleWeekday(select);
+    updateWeekdayPlan(select.dataset.key.replace(/^u/, ""));
+  });
+  document.querySelectorAll("select.saturday-shift").forEach(updateSaturday);
+});
+</script>
 </body>
 </html>
 """
@@ -113,19 +353,29 @@ ASISTENCIA_HTML = """
 <title>Asistencia</title>
 {{ base_css|safe }}
 <style>
-  body{max-width:1500px;}
-  th,td{padding:8px;}
-  .grid{display:flex; gap:10px; flex-wrap:wrap; align-items:end; margin:12px 0;}
-  details{background:#fafafa;border:1px solid #ddd;border-radius:10px;padding:8px;}
-  summary{cursor:pointer;font-weight:bold;}
-  .w-time{width:110px;}
-  .w-emp{width:120px;}
-  .w-group{width:120px;}
-  .w-nov{width:220px;}
-  .w-notes{width:260px;}
-  .filters{display:flex; gap:10px; flex-wrap:wrap; align-items:end; margin:12px 0;}
+  body{max-width:1250px;}
+  th,td{padding:9px 10px; vertical-align:middle;}
+  .grid{display:flex;gap:10px;flex-wrap:wrap;align-items:end;margin:12px 0;}
+  .filters{display:flex;gap:10px;flex-wrap:wrap;align-items:end;margin:12px 0;}
   .holiday-bg{background:#ffe3ec;}
   .holiday-bg table tr{background:#fff;}
+  .attendance-table{width:100%;border-collapse:collapse;}
+  .attendance-table th{text-align:center;white-space:nowrap;}
+  .attendance-table td{text-align:center;}
+  .attendance-table .employee-cell{text-align:left;min-width:150px;}
+  .attendance-table .turn-cell{font-weight:700;min-width:95px;}
+  .attendance-table .hours-cell{min-width:105px;font-size:1.05em;}
+  .attendance-table .detail-cell{min-width:90px;}
+  .attendance-table .subrow td{border-top:1px dashed #d9d9d9;}
+  .w-time{width:112px;}
+  .tardy-ok{color:#666;}
+  .tardy-late{font-weight:800;color:#b42318;}
+  .day-warning{margin-top:4px;font-size:.82em;color:#b42318;}
+  .toolbox{display:inline-block;margin-left:6px;}
+  .toolbox summary{cursor:pointer;font-weight:700;}
+  .toolbox .tool-links{margin-top:8px;display:flex;gap:6px;flex-wrap:wrap;}
+  .main-actions{display:flex;gap:8px;align-items:center;flex-wrap:wrap;}
+  .section-title{margin-top:26px;}
 </style>
 </head>
 <body class="{{ 'holiday-bg' if hday else '' }}">
@@ -135,155 +385,158 @@ ASISTENCIA_HTML = """
     <h2 style="margin:0;">Asistencia</h2>
     <div class="muted"><a href="{{ url_for('home') }}"><- Volver al menu</a></div>
   </div>
-    <div class="row">
-      <a class="btn" href="{{ url_for('att_export_excel', emp=emp, start=start, end=end, novf=novf) }}">Exportar Excel</a>
-      <a class="btn" href="{{ url_for('att_export_json', emp=emp, start=start, end=end, novf=novf) }}">Exportar JSON</a>
-
-      <a class="btn" href="{{ url_for('import_asistencia') }}">Importar Excel</a>
-      <a class="btn" href="{{ url_for('import_asistencia_json') }}">Importar JSON</a>
-
-      <a class="btn" href="{{ url_for('att_config') }}">Configurar grupos / vacaciones</a>
-    </div>
-</div>
-
-<div class="box" style="margin-top:10px;">
-  <b>Horarios por grupo</b><br>
-  <span class="muted">
-    <b>Grupo A:</b> {{ga.morning_in}}-{{ga.morning_out}} / {{ga.afternoon_in}}-{{ga.afternoon_out}} &nbsp;&nbsp;|&nbsp;&nbsp;
-    <b>Grupo B:</b> {{gb.morning_in}}-{{gb.morning_out}} / {{gb.afternoon_in}}-{{gb.afternoon_out}}
-  </span>
+  <div class="main-actions">
+    <a class="btn" href="{{ url_for('attendance_weekly_schedule', week=d) }}">Horarios semanales</a>
+    <a class="btn" href="{{ url_for('att_config') }}">Configuracion</a>
+    <details class="toolbox">
+      <summary>Herramientas</summary>
+      <div class="tool-links">
+        <a class="btn" href="{{ url_for('att_export_excel', emp=emp, start=start, end=end, novf=novf) }}">Exportar Excel</a>
+        <a class="btn" href="{{ url_for('att_export_json', emp=emp, start=start, end=end, novf=novf) }}">Exportar JSON</a>
+        <a class="btn" href="{{ url_for('import_asistencia') }}">Importar Excel</a>
+        <a class="btn" href="{{ url_for('import_asistencia_json') }}">Importar JSON</a>
+      </div>
+    </details>
+  </div>
 </div>
 
 <form method="get" action="{{ url_for('asistencia') }}" class="grid">
   <div>
-    <label class="muted">Fecha:</label><br>
+    <label class="muted">Fecha</label><br>
     <input type="date" name="d" value="{{d}}">
   </div>
-  <div>
-    <button class="btn" type="submit">Ir</button>
-  </div>
+  <div><button class="btn" type="submit">Ir</button></div>
 </form>
 
-<form method="post" action="{{ url_for('asistencia') }}" class="grid" style="margin-top:6px;">
+<form method="post" action="{{ url_for('asistencia') }}" class="grid" style="margin-top:0;">
   <input type="hidden" name="action" value="set_holiday">
   <input type="hidden" name="d" value="{{d}}">
   <div>
-    <label class="muted">Feriado:</label><br>
+    <label class="muted">Feriado</label><br>
     <select name="hday" style="min-width:220px;">
       <option value="" {% if hday=='' %}selected{% endif %}>-</option>
       <option value="LABORABLE" {% if hday=='LABORABLE' %}selected{% endif %}>Feriado Laborable</option>
-      <option value="NO_LABORABLE" {% if hday=='NO_LABORABLE' %}selected{% endif %}>Feriado No laborable (se paga el dia)</option>
+      <option value="NO_LABORABLE" {% if hday=='NO_LABORABLE' %}selected{% endif %}>Feriado No laborable</option>
     </select>
   </div>
-  <div>
-    <button class="btn" type="submit">Aplicar</button>
-  </div>
+  <div><button class="btn" type="submit">Aplicar</button></div>
 </form>
 
 {% if err %}<div class="box" style="border-color:#ffb866;background:#ffe6d6;"><b>Error:</b> {{err}}</div>{% endif %}
 {% if msg %}<div class="box" style="border-color:#7ad2a4;background:#dff5e6;"><b>{{msg}}</b></div>{% endif %}
 
 <form method="post">
-<input type="hidden" name="d" value="{{d}}">
+  <input type="hidden" name="action" value="save_times">
+  <input type="hidden" name="d" value="{{d}}">
 
-<table>
-  <tr>
-    <th class="w-emp">Empleado</th>
-    <th class="w-group">Grupo</th>
-    <th colspan="3">Manana</th>
-    <th colspan="3">Tarde</th>
-    <th>Horas (paga)</th>
-    <th class="w-nov">Novedad</th>
-    <th class="w-notes">Notas</th>
-    <th>Consumos</th>
-  </tr>
-  <tr>
-    <th></th>
-    <th></th>
-    <th class="w-time">Ing</th><th class="w-time">Egr</th><th>Horas</th>
-    <th class="w-time">Ing</th><th class="w-time">Egr</th><th>Horas</th>
-    <th></th>
-    <th></th><th></th><th></th>
-  </tr>
+  <table class="attendance-table">
+    <tr>
+      <th>Empleado</th>
+      <th>Turno</th>
+      <th>Entrada</th>
+      <th>Incidencias</th>
+      <th>Salida</th>
+      <th>Hs. dia</th>
+      <th>Detalle</th>
+    </tr>
 
-  {% for r in rows %}
-  <tr class="{% if r.is_vac %}vac-row{% elif r.has_warning %}warn-row{% endif %}">
-    <td>
-      <b>{{r.employee}}</b><br>
-      {% if r.chip %}
-        <span class="chip {{r.chip_class}}">{{r.chip}}</span>
+    {% for r in rows %}
+      {% if r.is_off %}
+      <tr>
+        <td class="employee-cell"><b>{{r.employee}}</b></td>
+        <td class="turn-cell">-</td>
+        <td>-</td>
+        <td>-</td>
+        <td>-</td>
+        <td class="hours-cell"><b>00:00</b></td>
+        <td class="detail-cell">
+          <a class="btn" href="{{ url_for('attendance_detail', d=d, employee=r.employee) }}">Ver</a>
+        </td>
+      </tr>
+      {% elif r.is_split %}
+      <tr class="{% if r.is_vac %}vac-row{% elif r.has_warning %}warn-row{% endif %}">
+        <td rowspan="2" class="employee-cell">
+          <b>{{r.employee}}</b>
+          <div class="muted">Cortado</div>
+          {% if r.chip %}<span class="chip {{r.chip_class}}">{{r.chip}}</span>{% elif r.novelty %}<div class="muted">{{r.novelty}}</div>{% endif %}
+        </td>
+        <td class="turn-cell">Manana</td>
+        <td><input class="w-time {{'preset' if r.mi_preset else ''}}" type="time" name="{{r.key}}_mi" value="{{r.morning_in}}" {% if r.lock_times %}readonly{% endif %}></td>
+        <td class="{{ 'tardy-late' if r.morning_issues else 'tardy-ok' }}">
+          {% if r.morning_issues %}
+            {% for issue in r.morning_issues %}<div>{{issue}}</div>{% endfor %}
+          {% else %}-{% endif %}
+        </td>
+        <td><input class="w-time {{'preset' if r.mo_preset else ''}}" type="time" name="{{r.key}}_mo" value="{{r.morning_out}}" {% if r.lock_times %}readonly{% endif %}></td>
+        <td rowspan="2" class="hours-cell">
+          <b>{{r.worked_time}}</b>
+          {% if r.compensated %}<div class="muted">compensado</div>{% endif %}
+          {% if r.generic_schedule_note %}<div class="day-warning">Horario distinto - agregar nota</div>{% endif %}
+        </td>
+        <td rowspan="2" class="detail-cell">
+          <a class="btn" href="{{ url_for('attendance_detail', d=d, employee=r.employee) }}">Ver</a>
+        </td>
+      </tr>
+      <tr class="subrow {% if r.is_vac %}vac-row{% elif r.has_warning %}warn-row{% endif %}">
+        <td class="turn-cell">Tarde</td>
+        <td><input class="w-time {{'preset' if r.ai_preset else ''}}" type="time" name="{{r.key}}_ai" value="{{r.afternoon_in}}" {% if r.lock_times %}readonly{% endif %}></td>
+        <td class="{{ 'tardy-late' if r.afternoon_issues else 'tardy-ok' }}">
+          {% if r.afternoon_issues %}
+            {% for issue in r.afternoon_issues %}<div>{{issue}}</div>{% endfor %}
+          {% else %}-{% endif %}
+        </td>
+        <td><input class="w-time {{'preset' if r.ao_preset else ''}}" type="time" name="{{r.key}}_ao" value="{{r.afternoon_out}}" {% if r.lock_times %}readonly{% endif %}></td>
+      </tr>
+      {% else %}
+      <tr class="{% if r.is_vac %}vac-row{% elif r.has_warning %}warn-row{% endif %}">
+        <td class="employee-cell">
+          <b>{{r.employee}}</b>
+          {% if r.chip %}<br><span class="chip {{r.chip_class}}">{{r.chip}}</span>{% elif r.novelty %}<div class="muted">{{r.novelty}}</div>{% endif %}
+        </td>
+        <td class="turn-cell">Corrido</td>
+
+        {% if r.single_period == 'morning' %}
+          <td><input class="w-time {{'preset' if r.mi_preset else ''}}" type="time" name="{{r.key}}_mi" value="{{r.morning_in}}" {% if r.lock_times %}readonly{% endif %}></td>
+          <td class="{{ 'tardy-late' if r.morning_issues else 'tardy-ok' }}">
+            {% if r.morning_issues %}
+              {% for issue in r.morning_issues %}<div>{{issue}}</div>{% endfor %}
+            {% else %}-{% endif %}
+          </td>
+          <td><input class="w-time {{'preset' if r.mo_preset else ''}}" type="time" name="{{r.key}}_mo" value="{{r.morning_out}}" {% if r.lock_times %}readonly{% endif %}></td>
+          <input type="hidden" name="{{r.key}}_ai" value="">
+          <input type="hidden" name="{{r.key}}_ao" value="">
+        {% else %}
+          <input type="hidden" name="{{r.key}}_mi" value="">
+          <input type="hidden" name="{{r.key}}_mo" value="">
+          <td><input class="w-time {{'preset' if r.ai_preset else ''}}" type="time" name="{{r.key}}_ai" value="{{r.afternoon_in}}" {% if r.lock_times %}readonly{% endif %}></td>
+          <td class="{{ 'tardy-late' if r.afternoon_issues else 'tardy-ok' }}">
+            {% if r.afternoon_issues %}
+              {% for issue in r.afternoon_issues %}<div>{{issue}}</div>{% endfor %}
+            {% else %}-{% endif %}
+          </td>
+          <td><input class="w-time {{'preset' if r.ao_preset else ''}}" type="time" name="{{r.key}}_ao" value="{{r.afternoon_out}}" {% if r.lock_times %}readonly{% endif %}></td>
+        {% endif %}
+
+        <td class="hours-cell">
+          <b>{{r.worked_time}}</b>
+          {% if r.compensated %}<div class="muted">compensado</div>{% endif %}
+          {% if r.generic_schedule_note %}<div class="day-warning">Horario distinto - agregar nota</div>{% endif %}
+        </td>
+        <td class="detail-cell">
+          <a class="btn" href="{{ url_for('attendance_detail', d=d, employee=r.employee) }}">Ver</a>
+        </td>
+      </tr>
       {% endif %}
-    </td>
+    {% endfor %}
+  </table>
 
-    <td>
-      <select name="{{r.key}}_mode">
-        <option value="AUTO" {% if r.mode=='AUTO' %}selected{% endif %}>Auto</option>
-        <option value="MANUAL" {% if r.mode=='MANUAL' %}selected{% endif %}>Manual</option>
-      </select>
-      <div class="muted">Sug: {{r.group}}</div>
-      <input type="hidden" name="{{r.key}}_group" value="{{r.group}}">
-    </td>
-
-    <td><input class="w-time {{'preset' if r.mi_preset else ''}}" type="time" name="{{r.key}}_mi" value="{{r.morning_in}}" {% if r.lock_times %}readonly{% endif %}></td>
-    <td><input class="w-time {{'preset' if r.mo_preset else ''}}" type="time" name="{{r.key}}_mo" value="{{r.morning_out}}" {% if r.lock_times %}readonly{% endif %}></td>
-    <td>{{r.morning_time}}</td>
-
-    <td><input class="w-time {{'preset' if r.ai_preset else ''}}" type="time" name="{{r.key}}_ai" value="{{r.afternoon_in}}" {% if r.lock_times %}readonly{% endif %}></td>
-    <td><input class="w-time {{'preset' if r.ao_preset else ''}}" type="time" name="{{r.key}}_ao" value="{{r.afternoon_out}}" {% if r.lock_times %}readonly{% endif %}></td>
-    <td>{{r.afternoon_time}}</td>
-
-    <td><b>{{r.payable_time}}</b><div class="muted">{{r.warn_text}}</div></td>
-
-    <td>
-      <select name="{{r.key}}_nov" onchange="toggleNovelty('{{r.key}}');">
-        {% for it in novelty_items %}
-          <option value="{{it}}" {% if r.novelty==it %}selected{% endif %}>{{it if it else "-"}}</option>
-        {% endfor %}
-      </select>
-
-      <div id="{{r.key}}_nov_extra" style="margin-top:6px; display:none;">
-        <div class="muted" id="{{r.key}}_nov_hint"></div>
-        <input type="text" name="{{r.key}}_novx" id="{{r.key}}_novx" style="width:140px;" placeholder="">
-      </div>
-
-      <span data-key="{{r.key}}" data-nov="{{r.novelty}}" data-novm="{{r.novelty_minutes}}" style="display:none;"></span>
-    </td>
-
-    <td><input style="width:100%;" name="{{r.key}}_notes" value="{{r.notes or ''}}" placeholder="detalle opcional"></td>
-
-    <td>
-      <details>
-        <summary>Ver / Editar</summary>
-        <div class="muted" style="margin-top:8px;">Cantidad:</div>
-        <select name="{{r.key}}_cq" id="{{r.key}}_cq" onchange="setRows('{{r.key}}')">
-          {% for i in range(0, maxc+1) %}
-            <option value="{{i}}" {% if r.cons_count==i %}selected{% endif %}>{{i}}</option>
-          {% endfor %}
-        </select>
-
-        <table style="margin-top:8px;">
-          <tr><th>#</th><th>Consumo</th><th>Monto</th></tr>
-          {% for i in range(1, maxc+1) %}
-          <tr class="{{r.key}}_row" data-i="{{i}}">
-            <td>{{i}}</td>
-            <td><input style="width:260px;" type="text" name="{{r.key}}_ci{{i}}" value="{{ r.cons[i-1].item if r.cons|length>=i else '' }}"></td>
-            <td><input style="width:120px;" type="number" min="0" name="{{r.key}}_cm{{i}}" value="{{ r.cons[i-1].amount if r.cons|length>=i and r.cons[i-1].amount is not none else '' }}"></td>
-          </tr>
-          {% endfor %}
-        </table>
-      </details>
-    </td>
-  </tr>
-  {% endfor %}
-</table>
-
-<br>
-<button class="btn">Guardar</button>
+  <br>
+  <button class="btn">Guardar horarios</button>
 </form>
 
 <hr>
 
-<h2>Resumen / Filtros</h2>
+<h2 class="section-title">Resumen / Filtros</h2>
 
 <div class="row" style="margin:10px 0; gap:10px;">
   <div class="box" style="min-width:220px;"><b>Horas totales:</b> {{ sum_hours_txt }}</div>
@@ -292,143 +545,184 @@ ASISTENCIA_HTML = """
 
 <form method="get" action="{{ url_for('asistencia') }}" class="filters">
   <input type="hidden" name="d" value="{{d}}">
-
   <div>
-    <label class="muted">Empleado:</label><br>
+    <label class="muted">Empleado</label><br>
     <select name="emp">
       <option value="ALL" {% if emp=='ALL' %}selected{% endif %}>Todos</option>
-      {% for e in employees %}
-        <option value="{{e}}" {% if emp==e %}selected{% endif %}>{{e}}</option>
-      {% endfor %}
+      {% for e in employees %}<option value="{{e}}" {% if emp==e %}selected{% endif %}>{{e}}</option>{% endfor %}
     </select>
   </div>
-
+  <div><label class="muted">Desde</label><br><input type="date" name="start" value="{{start}}"></div>
+  <div><label class="muted">Hasta</label><br><input type="date" name="end" value="{{end}}"></div>
   <div>
-    <label class="muted">Desde:</label><br>
-    <input type="date" name="start" value="{{start}}">
-  </div>
-
-  <div>
-    <label class="muted">Hasta:</label><br>
-    <input type="date" name="end" value="{{end}}">
-  </div>
-
-  <div>
-    <label class="muted">Novedad:</label><br>
+    <label class="muted">Novedad</label><br>
     <select name="novf">
       <option value="ALL" {% if novf=='ALL' %}selected{% endif %}>Todas</option>
-      {% for it in novelty_items %}
-        {% if it %}
-          <option value="{{it}}" {% if novf==it %}selected{% endif %}>{{it}}</option>
-        {% endif %}
-      {% endfor %}
+      {% for it in novelty_items %}{% if it %}<option value="{{it}}" {% if novf==it %}selected{% endif %}>{{it}}</option>{% endif %}{% endfor %}
     </select>
   </div>
-
-  <div>
-    <button class="btn" type="submit">Aplicar</button>
-  </div>
+  <div><button class="btn" type="submit">Aplicar</button></div>
 </form>
 
 <table>
   <tr>
-    <th>Fecha</th>
-    <th>Empleado</th>
-    <th>Grupo</th>
-    <th>Manana</th>
-    <th>Tarde</th>
-    <th>Horas pagas</th>
-    <th>Novedad</th>
-    <th>Notas</th>
-    <th>Consumos</th>
+    <th>Fecha</th><th>Empleado</th><th>Grupo</th><th>Manana</th><th>Tarde</th>
+    <th>Horas pagas</th><th>Novedad</th><th>Notas</th><th>Consumos</th>
   </tr>
   {% for r in summary %}
   <tr>
-    <td>{{r.day}}</td>
-    <td>{{r.employee}}</td>
-    <td>{{r.group}}</td>
-    <td>{{r.morning}}</td>
-    <td>{{r.afternoon}}</td>
-    <td><b>{{r.payable}}</b></td>
-    <td>{{r.novelty}}</td>
-    <td>{{r.notes}}</td>
-    <td>
-      <b>{{r.cons_total|money}}</b>
-      {% if r.cons_items %}
-        <div class="muted">{{r.cons_items}}</div>
-      {% endif %}
-    </td>
+    <td>{{r.day}}</td><td>{{r.employee}}</td><td>{{r.group}}</td>
+    <td>{{r.morning}}</td><td>{{r.afternoon}}</td><td><b>{{r.payable}}</b></td>
+    <td>{{r.novelty}}</td><td>{{r.notes}}</td>
+    <td><b>{{r.cons_total|money}}</b>{% if r.cons_items %}<div class="muted">{{r.cons_items}}</div>{% endif %}</td>
   </tr>
   {% endfor %}
-  {% if not summary %}
-    <tr><td colspan="9" class="muted">Sin registros en el rango.</td></tr>
-  {% endif %}
+  {% if not summary %}<tr><td colspan="9" class="muted">Sin registros en el rango.</td></tr>{% endif %}
 </table>
-
-<script>
-  function setRows(key){
-    const n = parseInt(document.getElementById(key + "_cq").value || "0", 10);
-    const rows = document.querySelectorAll("tr." + key + "_row");
-    rows.forEach(r => {
-      const i = parseInt(r.getAttribute("data-i"), 10);
-      r.style.display = (i <= n) ? "table-row" : "none";
-    });
-  }
-
-  function toggleNovelty(key){
-    const sel = document.querySelector("select[name='"+key+"_nov']");
-    const box = document.getElementById(key+"_nov_extra");
-    const hint = document.getElementById(key+"_nov_hint");
-    const inp = document.getElementById(key+"_novx");
-
-    const v = sel.value || "";
-    if (v === "Razones particulares") {
-      box.style.display = "block";
-      hint.textContent = "Cargar minutos tomados hoy (ej: 30).";
-      inp.placeholder = "minutos";
-      inp.disabled = false;
-    } else if (v === "Enfermedad") {
-      box.style.display = "block";
-      hint.textContent = "Cargar horas de enfermedad hoy (ej: 2.5).";
-      inp.placeholder = "horas";
-      inp.disabled = false;
-    } else {
-      box.style.display = "none";
-      inp.disabled = true;
-      inp.value = "";
-    }
-  }
-
-  window.addEventListener("load", () => {
-    document.querySelectorAll("select[id$='_cq']").forEach(sel => {
-      const key = sel.id.replace("_cq","");
-      setRows(key);
-    });
-
-    document.querySelectorAll("select[name$='_nov']").forEach(sel => {
-      const key = sel.name.replace("_nov","");
-      toggleNovelty(key);
-    });
-
-    document.querySelectorAll("span[data-novm]").forEach(sp => {
-      const key = sp.getAttribute("data-key");
-      const nov = sp.getAttribute("data-nov") || "";
-      const novm = parseInt(sp.getAttribute("data-novm") || "0", 10);
-      const inp = document.getElementById(key+"_novx");
-      if (!inp) return;
-
-      if (nov === "Razones particulares") {
-        inp.value = String(novm || 0);
-      } else if (nov === "Enfermedad") {
-        inp.value = String((novm || 0) / 60.0);
-      }
-    });
-  });
-</script>
 
 </body>
 </html>
 """
+
+ATTENDANCE_DETAIL_HTML = """
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<title>Detalle Asistencia</title>
+{{ base_css|safe }}
+<style>
+  body{max-width:900px;}
+  .detail-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:12px;}
+  .field label{display:block;margin-bottom:4px;}
+  .cons-table input{width:100%;}
+  .cons-table .amount{max-width:150px;}
+</style>
+</head>
+<body>
+  <a href="{{ url_for('asistencia', d=d) }}"><- Volver a Asistencia</a>
+  <h2>Detalle - {{employee}}</h2>
+  <div class="muted">{{d}}</div>
+
+  {% if err %}<div class="box" style="border-color:#ffb866;background:#ffe6d6;"><b>Error:</b> {{err}}</div>{% endif %}
+
+  {% if early_exit_warning %}
+  <div class="box" style="margin-top:12px;border-color:#d92d20;background:#fff1f0;">
+    <b>Justificar salida:</b> {{early_exit_warning}}
+    <div class="muted">Use el campo Notas para dejar el motivo.</div>
+  </div>
+  {% endif %}
+
+  <div class="box" style="margin-top:12px;">
+    <b>Horario esperado</b><br>
+    <span class="muted">
+      Grupo {{group}} · {{layout|title}} ·
+      {% if exp.morning_in %}{{exp.morning_in}}-{{exp.morning_out}}{% endif %}
+      {% if exp.morning_in and exp.afternoon_in %} / {% endif %}
+      {% if exp.afternoon_in %}{{exp.afternoon_in}}-{{exp.afternoon_out}}{% endif %}
+    </span>
+    <div style="margin-top:6px;"><b>Horas trabajadas:</b> {{worked_time}}</div>
+  </div>
+
+  <form method="post" style="margin-top:14px;">
+    <input type="hidden" name="d" value="{{d}}">
+    <input type="hidden" name="employee" value="{{employee}}">
+
+    <div class="box">
+      <h3 style="margin-top:0;">Configuracion del registro</h3>
+      <div class="detail-grid">
+        <div class="field">
+          <label class="muted">Modo</label>
+          <select name="mode">
+            <option value="AUTO" {% if mode=='AUTO' %}selected{% endif %}>Auto</option>
+            <option value="MANUAL" {% if mode=='MANUAL' %}selected{% endif %}>Manual</option>
+          </select>
+        </div>
+        <input type="hidden" name="group" value="{{group}}">
+        <div class="field">
+          <label class="muted">Novedad</label>
+          <select name="novelty" id="novelty" onchange="toggleNovelty()">
+            {% for it in novelty_items %}
+              <option value="{{it}}" {% if novelty==it %}selected{% endif %}>{{it if it else "-"}}</option>
+            {% endfor %}
+          </select>
+        </div>
+        <div class="field" id="novelty-extra">
+          <label class="muted" id="novelty-label">Detalle</label>
+          <input type="text" name="novelty_value" id="novelty-value" value="{{novelty_value}}">
+        </div>
+      </div>
+
+      <div class="field" style="margin-top:12px;">
+        <label class="muted">Notas</label>
+        <input style="width:100%;" name="notes" value="{{notes}}" placeholder="Detalle opcional">
+      </div>
+    </div>
+
+    <div class="box" style="margin-top:12px;">
+      <h3 style="margin-top:0;">Consumos</h3>
+      <div class="field">
+        <label class="muted">Cantidad</label>
+        <select name="cons_count" id="cons_count" onchange="setRows()">
+          {% for i in range(0, maxc+1) %}
+            <option value="{{i}}" {% if cons_count==i %}selected{% endif %}>{{i}}</option>
+          {% endfor %}
+        </select>
+      </div>
+
+      <table class="cons-table" style="margin-top:10px;width:100%;">
+        <tr><th>#</th><th>Consumo</th><th>Monto</th></tr>
+        {% for i in range(1, maxc+1) %}
+        <tr class="cons-row" data-i="{{i}}">
+          <td>{{i}}</td>
+          <td><input name="ci{{i}}" value="{{ cons[i-1].item if cons|length>=i else '' }}"></td>
+          <td><input class="amount" type="number" min="0" name="cm{{i}}" value="{{ cons[i-1].amount if cons|length>=i and cons[i-1].amount is not none else '' }}"></td>
+        </tr>
+        {% endfor %}
+      </table>
+    </div>
+
+    <br>
+    <button class="btn">Guardar detalle</button>
+  </form>
+
+<script>
+function setRows(){
+  const n = parseInt(document.getElementById("cons_count").value || "0", 10);
+  document.querySelectorAll(".cons-row").forEach(row => {
+    const i = parseInt(row.getAttribute("data-i"), 10);
+    row.style.display = (i <= n) ? "table-row" : "none";
+  });
+}
+
+function toggleNovelty(){
+  const v = document.getElementById("novelty").value || "";
+  const box = document.getElementById("novelty-extra");
+  const label = document.getElementById("novelty-label");
+  const input = document.getElementById("novelty-value");
+
+  if (v === "Razones particulares") {
+    box.style.display = "block";
+    label.textContent = "Minutos tomados";
+    input.placeholder = "Ej: 30";
+  } else if (v === "Enfermedad") {
+    box.style.display = "block";
+    label.textContent = "Horas de enfermedad";
+    input.placeholder = "Ej: 2.5";
+  } else {
+    box.style.display = "none";
+  }
+}
+
+window.addEventListener("load", () => {
+  setRows();
+  toggleNovelty();
+});
+</script>
+</body>
+</html>
+"""
+
 
 
 def register_attendance_routes(
@@ -446,10 +740,10 @@ def register_attendance_routes(
     parse_range_params,
     safe_int,
     safe_float,
-    valid_time_str,
     Attendance,
     AttendanceConsumption,
     RotationConfig,
+    WeeklySchedule,
     Vacation,
     EMPLOYEES,
     MAX_CONSUMOS,
@@ -462,69 +756,227 @@ def register_attendance_routes(
     @app.route('/asistencia/config', methods=['GET', 'POST'])
     @login_required
     def att_config():
-        u = current_user()
         err = None
         msg = None
-        cfg = attendance_service.rotation_config_get()
-        cfg_exists = bool(cfg and cfg.week0_map)
-        week0 = attendance_service.parse_week0_map(cfg.week0_map) if cfg_exists else {}
-        lock_rotation = cfg_exists and (u.role != 'admin')
 
         if request.method == 'POST':
             action = (request.form.get('action') or '').strip()
             try:
-                if action == 'set_rotation':
-                    if lock_rotation:
-                        raise ValueError('Solo Admin puede editar la rotacion una vez creada.')
-                    m = {}
-                    for e in EMPLOYEES:
-                        g = (request.form.get(f'g_{e}') or 'A').strip().upper()
-                        if g not in ('A', 'B'):
-                            g = 'A'
-                        m[e] = g
-                    if not cfg:
-                        cfg = RotationConfig(week0_map=attendance_service.make_week0_map_str(m), created_by=u.username)
-                        db.session.add(cfg)
-                    else:
-                        cfg.week0_map = attendance_service.make_week0_map_str(m)
-                        cfg.created_by = cfg.created_by or u.username
+                if action == 'add_collaborator':
+                    attendance_service.add_collaborator(
+                        request.form.get('name') or ''
+                    )
                     db.session.commit()
-                    backup_caja_local_y_drive()
-                    msg = 'Rotacion guardada.'
+                    msg = 'Colaborador agregado.'
+
+                elif action == 'rename_collaborator':
+                    uid = int(request.form.get('user_id') or 0)
+                    attendance_service.rename_collaborator(
+                        uid,
+                        request.form.get('name') or '',
+                    )
+                    db.session.commit()
+                    msg = 'Nombre actualizado.'
+
+                elif action == 'deactivate_collaborator':
+                    uid = int(request.form.get('user_id') or 0)
+                    attendance_service.deactivate_collaborator(uid)
+                    db.session.commit()
+                    msg = 'Colaborador eliminado de la operacion diaria.'
+
+                elif action == 'reactivate_collaborator':
+                    uid = int(request.form.get('user_id') or 0)
+                    attendance_service.reactivate_collaborator(uid)
+                    db.session.commit()
+                    msg = 'Colaborador restaurado.'
+
                 elif action == 'add_vac':
+                    active_names = attendance_service.active_employee_names()
                     emp = (request.form.get('emp') or '').strip()
                     start = date.fromisoformat(request.form.get('start'))
                     end = date.fromisoformat(request.form.get('end'))
-                    if emp not in EMPLOYEES:
-                        raise ValueError('Empleado invalido.')
+                    if emp not in active_names:
+                        raise ValueError('Colaborador invalido.')
                     if start > end:
                         start, end = end, start
-                    db.session.add(Vacation(employee=emp, start_day=start, end_day=end))
+                    db.session.add(
+                        Vacation(
+                            employee=emp,
+                            start_day=start,
+                            end_day=end,
+                        )
+                    )
                     db.session.commit()
-                    backup_caja_local_y_drive()
                     msg = 'Vacaciones agregadas.'
+
                 elif action == 'del_vac':
                     vid = int(request.form.get('id') or 0)
                     v = db.session.get(Vacation, vid)
                     if v:
                         db.session.delete(v)
                         db.session.commit()
-                        backup_caja_local_y_drive()
                     msg = 'Vacaciones borradas.'
+
             except Exception as ex:
                 db.session.rollback()
                 err = str(ex)
 
-        vacations = Vacation.query.order_by(Vacation.employee.asc(), Vacation.start_day.asc()).all()
+        collaborators = attendance_service.collaborators(
+            include_inactive=True
+        )
+        active_collaborators = [
+            u for u in collaborators if int(u.is_active or 0) == 1
+        ]
+        inactive_collaborators = [
+            u for u in collaborators if int(u.is_active or 0) != 1
+        ]
+        active_names = [
+            (u.username or '').strip()
+            for u in active_collaborators
+            if (u.username or '').strip()
+        ]
+
+        vacations = (
+            Vacation.query
+            .order_by(Vacation.employee.asc(), Vacation.start_day.asc())
+            .all()
+        )
+
         return render_template_string(
             ATT_CONFIG_HTML,
             base_css=BASE_CSS,
-            ga=GROUP_A, gb=GROUP_B,
-            employees=EMPLOYEES,
-            cfg_exists=cfg_exists,
-            lock_rotation=lock_rotation,
-            week0=week0,
+            employees=active_names,
+            active_collaborators=active_collaborators,
+            inactive_collaborators=inactive_collaborators,
             vacations=vacations,
+            err=err,
+            msg=msg,
+        )
+
+    @app.route('/asistencia/horarios', methods=['GET', 'POST'])
+    @login_required
+    def attendance_weekly_schedule():
+        raw_week = (
+            request.args.get('week')
+            or request.form.get('week')
+            or date.today().isoformat()
+        )
+        try:
+            selected = date.fromisoformat(raw_week)
+        except Exception:
+            selected = date.today()
+
+        week_monday = attendance_service.week_monday(selected)
+        active_users = attendance_service.collaborators(include_inactive=False)
+        err = None
+        msg = None
+
+        if request.method == 'POST':
+            action = (request.form.get('action') or '').strip()
+            try:
+                if action == 'copy_previous':
+                    attendance_service.copy_previous_week(
+                        week_monday,
+                        active_users,
+                    )
+                    db.session.commit()
+                    msg = f'Se mantuvieron los horarios de {len(active_users)} colaboradores.'
+
+                elif action == 'save_week':
+                    for user in active_users:
+                        key = f'u{user.id}'
+                        attendance_service.save_week_pattern(
+                            user.id,
+                            week_monday,
+                            request.form.get(f'{key}_weekday_layout') or '',
+                            request.form.get(f'{key}_weekday_mi') or '',
+                            request.form.get(f'{key}_weekday_mo') or '',
+                            request.form.get(f'{key}_weekday_ai') or '',
+                            request.form.get(f'{key}_weekday_ao') or '',
+                            request.form.get(f'{key}_saturday_shift') or 'MORNING',
+                        )
+
+                    db.session.commit()
+                    msg = 'Semana guardada.'
+
+            except Exception as ex:
+                db.session.rollback()
+                err = str(ex)
+
+        employee_rows = []
+        using_previous_draft = False
+
+        for user in active_users:
+            weekday = attendance_service.weekly_weekday_draft(
+                user,
+                week_monday,
+            )
+            saturday = attendance_service.weekly_saturday_draft(
+                user,
+                week_monday + timedelta(days=5),
+            )
+
+            if (
+                weekday.get('source') == 'SEMANA_ANTERIOR'
+                or saturday.get('source') == 'SEMANA_ANTERIOR'
+            ):
+                using_previous_draft = True
+
+            weekday_planned = attendance_service.planned_minutes_from_expected(
+                weekday
+            )
+            weekday_compensation = attendance_service.corrido_compensation_minutes(
+                week_monday,
+                weekday,
+            )
+            weekday_display = weekday_planned + weekday_compensation
+            saturday_shift = saturday.get('shift') or 'MORNING'
+            saturday_off = saturday_shift == 'OFF'
+
+            employee_rows.append({
+                'id': user.id,
+                'username': user.username,
+                'weekday': {
+                    'layout': weekday.get('layout') or 'CORTADO',
+                    'morning_in': weekday.get('morning_in') or '',
+                    'morning_out': weekday.get('morning_out') or '',
+                    'afternoon_in': weekday.get('afternoon_in') or '',
+                    'afternoon_out': weekday.get('afternoon_out') or '',
+                    'planned_time': attendance_service.fmt_minutes(
+                        weekday_planned
+                    ),
+                    'display_time': attendance_service.fmt_minutes(
+                        weekday_display
+                    ),
+                    'compensated': bool(weekday_compensation),
+                },
+                'saturday': {
+                    'shift': saturday_shift,
+                    'time_label': (
+                        '-'
+                        if saturday_off
+                        else (
+                            '15:55 → 21:00'
+                            if saturday_shift == 'AFTERNOON'
+                            else '07:55 → 13:00'
+                        )
+                    ),
+                    'planned_time': '00:00' if saturday_off else '05:05',
+                },
+            })
+
+        return render_template_string(
+            WEEKLY_SCHEDULE_HTML,
+            base_css=BASE_CSS,
+            week_monday=week_monday,
+            week_label=(
+                f'{week_monday.strftime("%d/%m/%Y")} al '
+                f'{(week_monday + timedelta(days=5)).strftime("%d/%m/%Y")}'
+            ),
+            prev_week=(week_monday - timedelta(days=7)).isoformat(),
+            next_week=(week_monday + timedelta(days=7)).isoformat(),
+            employee_rows=employee_rows,
+            using_previous_draft=using_previous_draft,
             err=err,
             msg=msg,
         )
@@ -533,6 +985,9 @@ def register_attendance_routes(
     @login_required
     def asistencia():
         day_obj, d = parse_day_param(request.args.get('d') or request.form.get('d'))
+        active_employees = attendance_service.active_employee_names()
+        # El selector operativo muestra sólo colaboradores activos.
+        filter_employees = list(active_employees)
         err = None
         msg = None
         empf = request.args.get('emp') or 'ALL'
@@ -556,9 +1011,93 @@ def register_attendance_routes(
                 db.session.rollback()
                 err = str(ex)
 
-        if request.method == 'POST' and err is None:
+        if request.method == 'POST' and err is None and (request.form.get('action') or '').strip() == 'save_times':
             try:
-                for emp_name in EMPLOYEES:
+                for emp_name in active_employees:
+                    key = attendance_service.emp_key(emp_name)
+                    row = Attendance.query.filter_by(day=day_obj, employee=emp_name).first()
+                    if not row:
+                        row = Attendance(day=day_obj, employee=emp_name, mode='AUTO')
+                        db.session.add(row)
+                        db.session.flush()
+
+                    g = row.group_code or attendance_service.group_for_employee_on_day(emp_name, day_obj)
+                    if g not in ('A', 'B'):
+                        g = attendance_service.group_for_employee_on_day(emp_name, day_obj)
+                    if not row.group_code:
+                        row.group_code = g
+
+                    exp = attendance_service.expected_times_for_employee(emp_name, day_obj, row)
+                    vac = attendance_service.is_vacation(emp_name, day_obj) or (row.novelty == 'Vacaciones')
+                    locked = bool(vac or row.novelty == 'Delivery')
+
+                    def get_post_time(field_name: str) -> Optional[str]:
+                        v = (request.form.get(field_name) or '').strip()
+                        if v and not attendance_service.valid_time_str(v):
+                            raise ValueError(f'Hora invalida en {emp_name}: {v}')
+                        return v or None
+
+                    mi_post = get_post_time(f'{key}_mi')
+                    mo_post = get_post_time(f'{key}_mo')
+                    ai_post = get_post_time(f'{key}_ai')
+                    ao_post = get_post_time(f'{key}_ao')
+
+                    if not locked:
+                        layout = (
+                            exp.get('layout')
+                            or attendance_service.turn_layout(exp)
+                        ).upper()
+                        corrido_morning = bool(
+                            exp.get('morning_in') or exp.get('morning_out')
+                        )
+                        corrido_afternoon = bool(
+                            exp.get('afternoon_in') or exp.get('afternoon_out')
+                        )
+
+                        if layout == 'CORRIDO' and corrido_morning:
+                            if (row.mode or 'AUTO').upper() == 'AUTO':
+                                row.morning_in = mi_post or row.morning_in or exp.get('morning_in') or None
+                                row.morning_out = mo_post or row.morning_out or exp.get('morning_out') or None
+                            else:
+                                row.morning_in = mi_post
+                                row.morning_out = mo_post
+
+                            # Limpia datos residuales de cuando la jornada era cortada.
+                            row.afternoon_in = None
+                            row.afternoon_out = None
+
+                        elif layout == 'CORRIDO' and corrido_afternoon:
+                            if (row.mode or 'AUTO').upper() == 'AUTO':
+                                row.afternoon_in = ai_post or row.afternoon_in or exp.get('afternoon_in') or None
+                                row.afternoon_out = ao_post or row.afternoon_out or exp.get('afternoon_out') or None
+                            else:
+                                row.afternoon_in = ai_post
+                                row.afternoon_out = ao_post
+
+                            row.morning_in = None
+                            row.morning_out = None
+
+                        elif (row.mode or 'AUTO').upper() == 'AUTO':
+                            row.morning_in = mi_post or row.morning_in or exp.get('morning_in') or None
+                            row.morning_out = mo_post or row.morning_out or exp.get('morning_out') or None
+                            row.afternoon_in = ai_post or row.afternoon_in or exp.get('afternoon_in') or None
+                            row.afternoon_out = ao_post or row.afternoon_out or exp.get('afternoon_out') or None
+                        else:
+                            row.morning_in = mi_post
+                            row.morning_out = mo_post
+                            row.afternoon_in = ai_post
+                            row.afternoon_out = ao_post
+
+                db.session.commit()
+                backup_caja_local_y_drive()
+                return redirect(url_for('asistencia', d=d, emp=empf, start=start, end=end, novf=novf))
+            except Exception as ex:
+                db.session.rollback()
+                err = str(ex)
+
+        if request.method == 'POST' and err is None and (request.form.get('action') or '').strip() != 'save_times':
+            try:
+                for emp_name in active_employees:
                     key = attendance_service.emp_key(emp_name)
                     row = Attendance.query.filter_by(day=day_obj, employee=emp_name).first()
                     if not row:
@@ -574,7 +1113,7 @@ def register_attendance_routes(
                         g = attendance_service.group_for_employee_on_day(emp_name, day_obj)
                     row.mode = mode
                     row.group_code = g
-                    exp = attendance_service.expected_times_for_group(g, day_obj)
+                    exp = attendance_service.expected_times_for_employee(emp_name, day_obj, row)
                     vac = attendance_service.is_vacation(emp_name, day_obj)
                     nov = (request.form.get(f'{key}_nov') or '').strip()
                     if nov not in NOVELTY_ITEMS:
@@ -583,7 +1122,7 @@ def register_attendance_routes(
 
                     def get_post_time(field_name: str) -> Optional[str]:
                         v = (request.form.get(field_name) or '').strip()
-                        if v and not valid_time_str(v):
+                        if v and not attendance_service.valid_time_str(v):
                             raise ValueError(f'Hora invalida en {emp_name}: {v}')
                         return v or None
 
@@ -650,7 +1189,7 @@ def register_attendance_routes(
         hday = attendance_service.get_holiday_type(day_obj)
         rows = []
         auto_fix_commit = False
-        for emp_name in EMPLOYEES:
+        for emp_name in active_employees:
             key = attendance_service.emp_key(emp_name)
             row = Attendance.query.filter_by(day=day_obj, employee=emp_name).first()
             if not row:
@@ -659,7 +1198,7 @@ def register_attendance_routes(
                 db.session.flush()
                 db.session.commit()
             g = row.group_code or attendance_service.group_for_employee_on_day(emp_name, day_obj)
-            exp = attendance_service.expected_times_for_group(g, day_obj)
+            exp = attendance_service.expected_times_for_employee(emp_name, day_obj, row)
             if (row.mode or '').upper() == 'MANUAL':
                 cons_cnt = AttendanceConsumption.query.filter_by(attendance_id=row.id).count()
                 if (not (row.novelty or '').strip()) and (not (row.notes or '').strip()) and cons_cnt == 0:
@@ -689,8 +1228,76 @@ def register_attendance_routes(
             ma = attendance_service.diff_minutes(ai, ao)
             cons_rows = AttendanceConsumption.query.filter_by(attendance_id=row.id).order_by(AttendanceConsumption.idx.asc()).all()
             calc = attendance_service.compute_work_minutes_and_flags(row)
-            payable_time = attendance_service.fmt_minutes(calc['payable_min'])
+            display_minutes = (
+                int(calc['total_worked_min'] or 0)
+                + int(calc.get('compensation_min') or 0)
+            )
+            worked_time = attendance_service.fmt_minutes(display_minutes)
+            compensated = bool(calc.get('compensation_min'))
             warn_text = ' | '.join(calc['warnings']) if calc['warnings'] else ''
+            layout = attendance_service.turn_layout(exp)
+            is_off = layout == 'OFF'
+            is_split = layout == 'CORTADO'
+            single_period = 'morning' if (exp.get('morning_in') or exp.get('morning_out')) else 'afternoon'
+            morning_tardy_min = attendance_service.segment_tardy_minutes(mi, exp.get('morning_in'))
+            afternoon_tardy_min = attendance_service.segment_tardy_minutes(ai, exp.get('afternoon_in'))
+            morning_early_exit_min = attendance_service.segment_early_exit_minutes(
+                mo,
+                exp.get('morning_out'),
+            )
+            afternoon_early_exit_min = attendance_service.segment_early_exit_minutes(
+                ao,
+                exp.get('afternoon_out'),
+            )
+
+            morning_issues = []
+            if morning_tardy_min:
+                morning_issues.append(f'{morning_tardy_min} min tarde')
+            if morning_early_exit_min:
+                morning_issues.append(
+                    f'Justificar salida ({morning_early_exit_min} min)'
+                )
+
+            afternoon_issues = []
+            if afternoon_tardy_min:
+                afternoon_issues.append(f'{afternoon_tardy_min} min tarde')
+            if afternoon_early_exit_min:
+                afternoon_issues.append(
+                    f'Justificar salida ({afternoon_early_exit_min} min)'
+                )
+
+            specific_incident = bool(morning_issues or afternoon_issues)
+            has_novelty = bool(vac or (row.novelty or '').strip())
+
+            active_pairs = []
+            if layout == 'CORTADO' or single_period == 'morning':
+                active_pairs.extend([
+                    (row.morning_in, exp.get('morning_in')),
+                    (row.morning_out, exp.get('morning_out')),
+                ])
+            if layout == 'CORTADO' or single_period == 'afternoon':
+                active_pairs.extend([
+                    (row.afternoon_in, exp.get('afternoon_in')),
+                    (row.afternoon_out, exp.get('afternoon_out')),
+                ])
+
+            has_real_mark = any(
+                bool((real or '').strip())
+                for real, _expected in active_pairs
+            )
+            schedule_differs = any(
+                bool((real or '').strip())
+                and (real or '') != (_expected or '')
+                for real, _expected in active_pairs
+            )
+
+            generic_schedule_note = bool(
+                has_real_mark
+                and schedule_differs
+                and not specific_incident
+                and not has_novelty
+            )
+
             chip = ''
             chip_class = 'chip-rp'
             if vac:
@@ -719,7 +1326,19 @@ def register_attendance_routes(
                 'afternoon_out': ao,
                 'morning_time': attendance_service.fmt_minutes(mm),
                 'afternoon_time': attendance_service.fmt_minutes(ma),
-                'payable_time': payable_time,
+                'worked_time': worked_time,
+                'compensated': compensated,
+                'generic_schedule_note': generic_schedule_note,
+                'layout': layout,
+                'is_off': is_off,
+                'is_split': is_split,
+                'single_period': single_period,
+                'morning_tardy_min': morning_tardy_min,
+                'afternoon_tardy_min': afternoon_tardy_min,
+                'morning_early_exit_min': morning_early_exit_min,
+                'afternoon_early_exit_min': afternoon_early_exit_min,
+                'morning_issues': morning_issues,
+                'afternoon_issues': afternoon_issues,
                 'novelty': novelty_ui,
                 'novelty_minutes': int(row.novelty_minutes or 0),
                 'notes': row.notes or '',
@@ -727,7 +1346,7 @@ def register_attendance_routes(
                 'cons': cons_rows,
                 'is_vac': bool(vac),
                 'lock_times': bool(vac or (row.novelty == 'Delivery')),
-                'has_warning': bool(calc['warnings']),
+                'has_warning': bool(morning_issues or afternoon_issues or generic_schedule_note or any(str(w).startswith('! Excede') for w in calc['warnings'])),
                 'warn_text': warn_text,
                 'chip': chip,
                 'chip_class': chip_class,
@@ -763,7 +1382,7 @@ def register_attendance_routes(
             maxc=MAX_CONSUMOS,
             err=err,
             msg=msg,
-            employees=EMPLOYEES,
+            employees=filter_employees,
             emp=empf,
             start=start,
             end=end,
@@ -771,4 +1390,142 @@ def register_attendance_routes(
             summary=summary,
             sum_hours_txt=sum_hours_txt,
             sum_cons_money=sum_cons,
+        )
+
+    @app.route('/asistencia/detalle', methods=['GET', 'POST'])
+    @login_required
+    def attendance_detail():
+        day_obj, d = parse_day_param(request.args.get('d') or request.form.get('d'))
+        emp_name = (request.args.get('employee') or request.form.get('employee') or '').strip()
+        active_employees = attendance_service.active_employee_names()
+
+        if emp_name not in active_employees:
+            return redirect(url_for('asistencia', d=d))
+
+        err = None
+        row = Attendance.query.filter_by(day=day_obj, employee=emp_name).first()
+        if not row:
+            row = Attendance(day=day_obj, employee=emp_name, mode='AUTO')
+            db.session.add(row)
+            db.session.flush()
+            db.session.commit()
+
+        if request.method == 'POST':
+            try:
+                mode = (request.form.get('mode') or row.mode or 'AUTO').strip().upper()
+                if mode not in ('AUTO', 'MANUAL'):
+                    mode = 'AUTO'
+
+                g = (request.form.get('group') or row.group_code or '').strip().upper()
+                if g not in ('A', 'B'):
+                    g = attendance_service.group_for_employee_on_day(emp_name, day_obj)
+
+                novelty = (request.form.get('novelty') or '').strip()
+                if novelty not in NOVELTY_ITEMS:
+                    novelty = ''
+
+                row.mode = mode
+                row.group_code = g
+                row.novelty = novelty or None
+
+                novelty_value = (request.form.get('novelty_value') or '').strip()
+                if novelty == 'Razones particulares':
+                    row.novelty_minutes = max(0, int(safe_int(novelty_value) or 0))
+                elif novelty == 'Enfermedad':
+                    hours = max(0.0, float(safe_float(novelty_value) or 0.0))
+                    row.novelty_minutes = int(round(hours * 60.0))
+                else:
+                    row.novelty_minutes = 0
+
+                row.notes = (request.form.get('notes') or '').strip() or None
+
+                exp = attendance_service.expected_times_for_employee(emp_name, day_obj, row)
+                vac = attendance_service.is_vacation(emp_name, day_obj)
+
+                if vac or novelty == 'Vacaciones':
+                    row.morning_in = exp.get('morning_in') or None
+                    row.morning_out = exp.get('morning_out') or None
+                    row.afternoon_in = exp.get('afternoon_in') or None
+                    row.afternoon_out = exp.get('afternoon_out') or None
+                elif novelty == 'Delivery':
+                    row.morning_in = None
+                    row.morning_out = None
+                    row.afternoon_in = None
+                    row.afternoon_out = None
+
+                db.session.flush()
+                AttendanceConsumption.query.filter_by(attendance_id=row.id).delete()
+                qty = safe_int(request.form.get('cons_count')) or 0
+                qty = max(0, min(qty, MAX_CONSUMOS))
+
+                for i in range(1, qty + 1):
+                    item = (request.form.get(f'ci{i}') or '').strip() or None
+                    amount = safe_int(request.form.get(f'cm{i}'))
+                    db.session.add(
+                        AttendanceConsumption(
+                            attendance_id=row.id,
+                            idx=i,
+                            item=item,
+                            amount=amount,
+                        )
+                    )
+
+                db.session.commit()
+                backup_caja_local_y_drive()
+                return redirect(url_for('asistencia', d=d))
+            except Exception as ex:
+                db.session.rollback()
+                err = str(ex)
+
+        g = row.group_code or attendance_service.group_for_employee_on_day(emp_name, day_obj)
+        exp = attendance_service.expected_times_for_employee(emp_name, day_obj, row)
+        calc = attendance_service.compute_work_minutes_and_flags(row)
+        cons_rows = (
+            AttendanceConsumption.query
+            .filter_by(attendance_id=row.id)
+            .order_by(AttendanceConsumption.idx.asc())
+            .all()
+        )
+
+        novelty_value = ''
+        if row.novelty == 'Razones particulares':
+            novelty_value = str(int(row.novelty_minutes or 0))
+        elif row.novelty == 'Enfermedad':
+            novelty_value = str((int(row.novelty_minutes or 0)) / 60.0)
+
+        return render_template_string(
+            ATTENDANCE_DETAIL_HTML,
+            base_css=BASE_CSS,
+            d=d,
+            employee=emp_name,
+            group=g,
+            mode=(row.mode or 'AUTO'),
+            layout=attendance_service.turn_layout(exp),
+            exp=exp,
+            worked_time=attendance_service.fmt_minutes(calc['total_worked_min']),
+            early_exit_warning=(
+                ' / '.join(
+                    part for part in [
+                        (
+                            f'Mañana: {attendance_service.segment_early_exit_minutes(row.morning_out or "", exp.get("morning_out"))} min'
+                            if attendance_service.segment_early_exit_minutes(row.morning_out or "", exp.get("morning_out"))
+                            else ''
+                        ),
+                        (
+                            f'Tarde: {attendance_service.segment_early_exit_minutes(row.afternoon_out or "", exp.get("afternoon_out"))} min'
+                            if attendance_service.segment_early_exit_minutes(row.afternoon_out or "", exp.get("afternoon_out"))
+                            else ''
+                        ),
+                    ]
+                    if part
+                )
+            ),
+            novelty=(row.novelty or ''),
+            novelty_value=novelty_value,
+            notes=(row.notes or ''),
+            novelty_items=NOVELTY_ITEMS,
+            cons_count=len(cons_rows),
+            cons=cons_rows,
+            maxc=MAX_CONSUMOS,
+            err=err,
         )
