@@ -5,6 +5,7 @@ from models.attendance import (
     AttendanceConsumption,
     CalendarDay,
     RotationConfig,
+    WeeklySchedule,
     Vacation,
 )
 from models.advances import AdvanceRequest
@@ -18,6 +19,7 @@ __all__ = [
     "Attendance",
     "AttendanceConsumption",
     "RotationConfig",
+    "WeeklySchedule",
     "Vacation",
     "CalendarDay",
     "AdvanceRequest",

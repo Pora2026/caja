@@ -86,6 +86,315 @@ class AttendanceCoreServiceTests(unittest.TestCase):
         self.assertEqual(self.service.fmt_minutes(550), "09:10")
         self.assertEqual(self.service.fmt_minutes(-30), "-00:30")
 
+    def test_segment_tardiness_is_calculated_per_shift(self):
+        self.assertEqual(
+            self.service.segment_tardy_minutes("08:05", "07:55"),
+            10,
+        )
+        self.assertEqual(
+            self.service.segment_tardy_minutes("15:55", "15:55"),
+            0,
+        )
+        self.assertEqual(
+            self.service.segment_tardy_minutes("15:45", "15:55"),
+            0,
+        )
+
+    def test_turn_layout_distinguishes_split_and_single_shift(self):
+        self.assertEqual(
+            self.service.turn_layout(
+                {
+                    "morning_in": "07:55",
+                    "morning_out": "12:30",
+                    "afternoon_in": "15:55",
+                    "afternoon_out": "20:30",
+                }
+            ),
+            "CORTADO",
+        )
+        self.assertEqual(
+            self.service.turn_layout(
+                {
+                    "morning_in": "07:55",
+                    "morning_out": "13:00",
+                    "afternoon_in": "",
+                    "afternoon_out": "",
+                }
+            ),
+            "CORRIDO",
+        )
+
+    def test_emp_key_supports_accents_and_spaces(self):
+        self.assertEqual(self.service.emp_key("Sofía Gómez"), "sofia_gomez")
+
+    def test_name_normalization_collapses_spaces(self):
+        self.assertEqual(
+            self.service.normalize_collaborator_name("  María   José  "),
+            "María José",
+        )
+
+    def test_early_exit_minutes(self):
+        self.assertEqual(
+            self.service.segment_early_exit_minutes("12:30", "13:00"),
+            30,
+        )
+        self.assertEqual(
+            self.service.segment_early_exit_minutes("13:00", "13:00"),
+            0,
+        )
+        self.assertEqual(
+            self.service.segment_early_exit_minutes("13:10", "13:00"),
+            0,
+        )
+
+    def test_validate_corrido_disables_second_segment(self):
+        data = self.service.validate_schedule_times(
+            "CORRIDO",
+            "07:55",
+            "17:05",
+            "16:00",
+            "20:00",
+        )
+        self.assertEqual(data["layout"], "CORRIDO")
+        self.assertEqual(data["afternoon_in"], "")
+        self.assertEqual(data["afternoon_out"], "")
+
+    def test_validate_cortado_requires_both_segments(self):
+        data = self.service.validate_schedule_times(
+            "CORTADO",
+            "07:55",
+            "13:00",
+            "16:55",
+            "21:00",
+        )
+        self.assertEqual(
+            self.service.planned_minutes_from_expected(data),
+            550,
+        )
+
+    def test_saturday_shift_has_fixed_default_times(self):
+        morning = self.service.saturday_expected_for_shift("MORNING")
+        afternoon = self.service.saturday_expected_for_shift("AFTERNOON")
+
+        self.assertEqual(morning["morning_in"], "07:55")
+        self.assertEqual(morning["morning_out"], "13:00")
+        self.assertEqual(morning["afternoon_in"], "")
+        self.assertEqual(
+            self.service.planned_minutes_from_expected(morning),
+            305,
+        )
+
+        self.assertEqual(afternoon["morning_in"], "")
+        self.assertEqual(afternoon["afternoon_in"], "15:55")
+        self.assertEqual(afternoon["afternoon_out"], "21:00")
+        self.assertEqual(
+            self.service.planned_minutes_from_expected(afternoon),
+            305,
+        )
+
+    def test_planned_hours_are_calculated_from_visible_corrido_times(self):
+        self.assertEqual(
+            self.service.planned_minutes_from_expected(
+                {
+                    "layout": "CORRIDO",
+                    "morning_in": "07:55",
+                    "morning_out": "13:00",
+                    "afternoon_in": "",
+                    "afternoon_out": "",
+                }
+            ),
+            305,
+        )
+        self.assertEqual(
+            self.service.planned_minutes_from_expected(
+                {
+                    "layout": "CORRIDO",
+                    "morning_in": "07:55",
+                    "morning_out": "17:00",
+                    "afternoon_in": "",
+                    "afternoon_out": "",
+                }
+            ),
+            545,
+        )
+        self.assertEqual(
+            self.service.planned_minutes_from_expected(
+                {
+                    "layout": "CORRIDO",
+                    "morning_in": "07:55",
+                    "morning_out": "17:05",
+                    "afternoon_in": "",
+                    "afternoon_out": "",
+                }
+            ),
+            550,
+        )
+
+    def test_corrido_ignores_stale_second_segment_in_worked_hours(self):
+        self.service.expected_times_for_employee = lambda emp, d, a=None: {
+            "layout": "CORRIDO",
+            "morning_in": "07:55",
+            "morning_out": "17:05",
+            "afternoon_in": "",
+            "afternoon_out": "",
+        }
+
+        result = self.service.compute_work_minutes_and_flags(
+            self.row(
+                mi="07:55",
+                mo="17:05",
+                ai="16:55",
+                ao="21:00",
+            )
+        )
+
+        self.assertEqual(result["total_worked_min"], 550)
+        self.assertEqual(result["payable_min"], 550)
+        self.assertEqual(result["warnings"], [])
+
+    def test_only_905_weekday_corrido_gets_five_minute_compensation(self):
+        day = date(2026, 8, 18)
+
+        schedule_905 = {
+            "layout": "CORRIDO",
+            "morning_in": "07:55",
+            "morning_out": "17:00",
+            "afternoon_in": "",
+            "afternoon_out": "",
+        }
+        schedule_910 = {
+            "layout": "CORRIDO",
+            "morning_in": "07:55",
+            "morning_out": "17:05",
+            "afternoon_in": "",
+            "afternoon_out": "",
+        }
+
+        self.assertEqual(
+            self.service.corrido_compensation_minutes(day, schedule_905),
+            5,
+        )
+        self.assertEqual(
+            self.service.corrido_compensation_minutes(day, schedule_910),
+            0,
+        )
+
+    def test_corrido_905_real_becomes_910_payable(self):
+        self.service.expected_times_for_employee = lambda emp, d, a=None: {
+            "layout": "CORRIDO",
+            "morning_in": "07:55",
+            "morning_out": "17:00",
+            "afternoon_in": "",
+            "afternoon_out": "",
+        }
+
+        result = self.service.compute_work_minutes_and_flags(
+            self.row(mi="07:55", mo="17:00", ai=None, ao=None)
+        )
+
+        self.assertEqual(result["total_worked_min"], 545)
+        self.assertEqual(result["compensation_min"], 5)
+        self.assertEqual(result["payable_min"], 550)
+        self.assertEqual(result["warnings"], [])
+
+    def test_custom_short_split_schedule_is_normal_without_910_target(self):
+        self.service.expected_times_for_employee = lambda emp, d, a=None: {
+            "layout": "CORTADO",
+            "morning_in": "07:55",
+            "morning_out": "12:30",
+            "afternoon_in": "16:55",
+            "afternoon_out": "20:30",
+        }
+
+        result = self.service.compute_work_minutes_and_flags(
+            self.row(
+                mi="07:55",
+                mo="12:30",
+                ai="16:55",
+                ao="20:30",
+            )
+        )
+
+        self.assertEqual(result["total_worked_min"], 490)
+        self.assertEqual(result["payable_min"], 490)
+        self.assertEqual(result["warnings"], [])
+
+    def test_saturday_off_has_zero_planned_hours(self):
+        off = self.service.saturday_expected_for_shift("OFF")
+        self.assertEqual(off["layout"], "OFF")
+        self.assertEqual(
+            self.service.planned_minutes_from_expected(off),
+            0,
+        )
+        self.assertEqual(
+            self.service.saturday_shift_from_expected(off),
+            "OFF",
+        )
+
+    def test_laborable_holiday_doubles_full_work_even_with_sickness_novelty(self):
+        self.holiday_type = "LABORABLE"
+        self.monthly_used = 5000
+
+        self.service.expected_times_for_employee = lambda emp, d, a=None: {
+            "layout": "CORRIDO",
+            "morning_in": "07:55",
+            "morning_out": "17:00",
+            "afternoon_in": "",
+            "afternoon_out": "",
+        }
+
+        result = self.service.compute_work_minutes_and_flags(
+            self.row(
+                mi="07:55",
+                mo="17:00",
+                ai=None,
+                ao=None,
+                novelty="Enfermedad",
+                novelty_minutes=180,
+            )
+        )
+
+        self.assertEqual(result["total_worked_min"], 545)
+        self.assertEqual(result["compensation_min"], 5)
+        self.assertEqual(result["payable_min"], 1100)
+        self.assertEqual(result["sick_unpaid_min"], 0)
+        self.assertIn(
+            "Feriado laborable: paga x2",
+            result["warnings"],
+        )
+
+    def test_empty_auto_row_has_no_stored_payload(self):
+        row = SimpleNamespace(
+            id=None,
+            mode="AUTO",
+            morning_in=None,
+            morning_out=None,
+            afternoon_in=None,
+            afternoon_out=None,
+            novelty=None,
+            novelty_minutes=0,
+            notes=None,
+        )
+        self.assertFalse(
+            self.service.attendance_has_stored_payload(row)
+        )
+
+    def test_row_with_real_time_has_stored_payload(self):
+        row = SimpleNamespace(
+            id=None,
+            mode="AUTO",
+            morning_in="07:55",
+            morning_out="17:00",
+            afternoon_in=None,
+            afternoon_out=None,
+            novelty=None,
+            novelty_minutes=0,
+            notes=None,
+        )
+        self.assertTrue(
+            self.service.attendance_has_stored_payload(row)
+        )
+
     def test_consumption_parser_preserves_historical_behavior(self):
         cons, notes = self.service.extract_consumptions_and_clean_notes(
             "adelanto $40.000 / lata $1.200",

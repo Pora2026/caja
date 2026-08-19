@@ -17,6 +17,23 @@ from flask import (
 from openpyxl import Workbook, load_workbook
 
 
+def _resolve_imported_retirado(shift_data: dict, close_data: dict | None = None) -> int:
+    """Devuelve el valor que debe guardarse en Shift.sales_cash (retirado)."""
+    if "retirado" in shift_data:
+        return max(0, int(shift_data.get("retirado") or 0))
+
+    if close_data and "withdrawn_cash" in close_data:
+        return max(0, int(close_data.get("withdrawn_cash") or 0))
+
+    sales_cash = int(shift_data.get("sales_cash") or 0)
+
+    if "cash_final" in shift_data:
+        cash_final = int(shift_data.get("cash_final") or 0)
+        return max(0, sales_cash - cash_final)
+
+    return max(0, sales_cash)
+
+
 def register_caja_routes(
     app,
     *,
@@ -1440,7 +1457,7 @@ def register_caja_routes(
         s.closed_at = datetime.utcnow()
         db.session.add(c)
         db.session.commit()
-        backup_caja_local_y_drive()
+        backup_caja_local_y_drive(force=True)
         return redirect(url_for("caja_index", d=d))
 
 
@@ -1989,7 +2006,8 @@ def register_caja_routes(
                                 except Exception:
                                     pass
                             responsible = "Bernardo"
-                        sales_cash = int(s.get("sales_cash") or 0)
+                        cdata = close_map.get((dd, tt))
+                        sales_cash = _resolve_imported_retirado(s, cdata)
                         sales_mp = int(s.get("sales_mp") or 0)
                         sales_pya = int(s.get("sales_pya") or 0)
                         sales_rappi = int(s.get("sales_rappi") or 0)
@@ -2053,7 +2071,6 @@ def register_caja_routes(
                                 ))
 
                         # cierre (si existe en JSON). Si no, lo calculamos.
-                        cdata = close_map.get((dd, tt))
                         if shift_status == "CLOSED":
                             if cdata:
                                 withdrawn = int(cdata.get("withdrawn_cash") or 0)

@@ -59,6 +59,7 @@ class ModelExtractionTests(unittest.TestCase):
             "vacation",
             "calendar_day",
             "advance_request",
+            "weekly_schedule",
         }
         with self.app.app_context():
             db.create_all()

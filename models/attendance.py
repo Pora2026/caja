@@ -50,6 +50,39 @@ class RotationConfig(db.Model):
     created_at = db.Column(db.DateTime, default=datetime.utcnow)
 
 
+class WeeklySchedule(db.Model):
+    """Horario esperado de un colaborador para un día concreto."""
+
+    id = db.Column(db.Integer, primary_key=True)
+    employee_id = db.Column(
+        db.Integer,
+        db.ForeignKey("user.id"),
+        nullable=False,
+    )
+    day = db.Column(db.Date, nullable=False)
+    layout = db.Column(db.String(10), nullable=False)  # CORTADO / CORRIDO
+
+    morning_in = db.Column(db.String(5))
+    morning_out = db.Column(db.String(5))
+    afternoon_in = db.Column(db.String(5))
+    afternoon_out = db.Column(db.String(5))
+
+    created_at = db.Column(db.DateTime, default=datetime.utcnow)
+    updated_at = db.Column(
+        db.DateTime,
+        default=datetime.utcnow,
+        onupdate=datetime.utcnow,
+    )
+
+    __table_args__ = (
+        db.UniqueConstraint(
+            "employee_id",
+            "day",
+            name="uq_weekly_schedule_employee_day",
+        ),
+    )
+
+
 class Vacation(db.Model):
     id = db.Column(db.Integer, primary_key=True)
     employee = db.Column(db.String(50), nullable=False)

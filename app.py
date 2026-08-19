@@ -7,6 +7,7 @@ from datetime import date, datetime, timedelta, UTC
 from typing import Optional, Tuple
 
 from services.backup_service import perform_backup
+from services.caja_backup_payload_service import build_caja_backup_payload
 from services.caja_service import (
     expenses_total as caja_expenses_total,
     cash_final_value as caja_cash_final_value,
@@ -55,6 +56,7 @@ from models import (
     Attendance,
     AttendanceConsumption,
     RotationConfig,
+    WeeklySchedule,
     Vacation,
     CalendarDay,
     AdvanceRequest,
@@ -109,29 +111,29 @@ GDRIVE_WEBHOOK_URL = "https://script.google.com/macros/s/AKfycbx_XqC6hSrA-zlzjRh
 
 
 def backup_caja_payload():
+    """Backup restaurable, compatible con /import/caja/json."""
     try:
-        shifts = Shift.query.all()
-        expenses = CashExpense.query.all()
-        closes = ShiftClose.query.all()
-
-        return {
-            "exported_at": datetime.now(UTC).isoformat(),
-            "shifts": [s.id for s in shifts],
-            "expenses": [e.id for e in expenses],
-            "closes": [c.id for c in closes],
-        }
+        return build_caja_backup_payload(
+            Shift=Shift,
+            CashExpense=CashExpense,
+            ShiftClose=ShiftClose,
+            cash_bruto=cash_bruto,
+        )
     except Exception as e:
         print("Backup payload error:", e)
-        return {
-            "exported_at": datetime.now(UTC).isoformat(),
-            "error": str(e),
-            "shifts": [],
-            "expenses": [],
-            "closes": [],
-        }
+        raise
 
 
-def backup_caja_local_y_drive():
+def backup_caja_local_y_drive(*, force=False):
+    """
+    Los backups automáticos se realizan únicamente al cerrar un turno.
+
+    Las llamadas históricas que aún existen en otras rutas quedan como no-op
+    para evitar I/O local y llamadas a Google Drive en cada navegación/cambio.
+    """
+    if not force:
+        return None
+
     return perform_backup(
         payload=backup_caja_payload(),
         base_dir=BASE_DIR,
@@ -285,7 +287,12 @@ MOBILE_SESSION_KEY = "m_user_id"
 
 def mobile_current_user():
     uid = session.get(MOBILE_SESSION_KEY)
-    return User.query.get(uid) if uid else None
+    if not uid:
+        return None
+    u = User.query.get(uid)
+    if not u or int(u.is_active or 0) != 1:
+        return None
+    return u
 
 def mobile_login_required(fn):
     @wraps(fn)
@@ -971,6 +978,8 @@ attendance_service = AttendanceCoreService(
     sick_limit_min_per_month=SICK_LIMIT_MIN_PER_MONTH,
     max_consumos=MAX_CONSUMOS,
     novelty_items=NOVELTY_ITEMS,
+    User=User,
+    WeeklySchedule=WeeklySchedule,
 )
 
 register_attendance_routes(
@@ -990,6 +999,7 @@ register_attendance_routes(
     Attendance=Attendance,
     AttendanceConsumption=AttendanceConsumption,
     RotationConfig=RotationConfig,
+    WeeklySchedule=WeeklySchedule,
     Vacation=Vacation,
     EMPLOYEES=EMPLOYEES,
     MAX_CONSUMOS=MAX_CONSUMOS,
@@ -1023,8 +1033,10 @@ register_attendance_io_routes(
     Attendance=Attendance,
     AttendanceConsumption=AttendanceConsumption,
     RotationConfig=RotationConfig,
+    WeeklySchedule=WeeklySchedule,
     Vacation=Vacation,
     CalendarDay=CalendarDay,
+    User=User,
     BASE_CSS=BASE_CSS,
 )
 
