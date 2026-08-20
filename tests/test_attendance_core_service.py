@@ -331,14 +331,14 @@ class AttendanceCoreServiceTests(unittest.TestCase):
             "OFF",
         )
 
-    def test_laborable_holiday_doubles_full_work_even_with_sickness_novelty(self):
+    def test_laborable_holiday_doubles_half_shift_even_with_sickness_novelty(self):
         self.holiday_type = "LABORABLE"
         self.monthly_used = 5000
 
         self.service.expected_times_for_employee = lambda emp, d, a=None: {
             "layout": "CORRIDO",
             "morning_in": "07:55",
-            "morning_out": "17:00",
+            "morning_out": "13:00",
             "afternoon_in": "",
             "afternoon_out": "",
         }
@@ -346,7 +346,7 @@ class AttendanceCoreServiceTests(unittest.TestCase):
         result = self.service.compute_work_minutes_and_flags(
             self.row(
                 mi="07:55",
-                mo="17:00",
+                mo="13:00",
                 ai=None,
                 ao=None,
                 novelty="Enfermedad",
@@ -354,9 +354,9 @@ class AttendanceCoreServiceTests(unittest.TestCase):
             )
         )
 
-        self.assertEqual(result["total_worked_min"], 545)
-        self.assertEqual(result["compensation_min"], 5)
-        self.assertEqual(result["payable_min"], 1100)
+        self.assertEqual(result["total_worked_min"], 305)
+        self.assertEqual(result["compensation_min"], 0)
+        self.assertEqual(result["payable_min"], 610)
         self.assertEqual(result["sick_unpaid_min"], 0)
         self.assertIn(
             "Feriado laborable: paga x2",
@@ -522,9 +522,16 @@ class AttendanceCoreServiceTests(unittest.TestCase):
     def test_holiday_rules_are_preserved(self):
         self.holiday_type = "LABORABLE"
         laborable = self.service.compute_work_minutes_and_flags(
-            self.row()
+            self.row(
+                mi="07:55",
+                mo="13:00",
+                ai=None,
+                ao=None,
+            )
         )
-        self.assertEqual(laborable["payable_min"], 1100)
+        self.assertEqual(laborable["total_worked_min"], 305)
+        self.assertEqual(laborable["compensation_min"], 0)
+        self.assertEqual(laborable["payable_min"], 610)
         self.assertIn(
             "Feriado laborable: paga x2",
             laborable["warnings"],

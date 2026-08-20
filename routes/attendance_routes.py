@@ -376,6 +376,9 @@ ASISTENCIA_HTML = """
   .toolbox .tool-links{margin-top:8px;display:flex;gap:6px;flex-wrap:wrap;}
   .main-actions{display:flex;gap:8px;align-items:center;flex-wrap:wrap;}
   .section-title{margin-top:26px;}
+  .holiday-shifts{display:flex;gap:10px;flex-wrap:wrap;align-items:end;}
+  .holiday-shift-item{min-width:150px;}
+  .holiday-double{font-size:.82em;color:#7a4b00;margin-top:3px;}
 </style>
 </head>
 <body class="{{ 'holiday-bg' if hday else '' }}">
@@ -421,6 +424,31 @@ ASISTENCIA_HTML = """
   </div>
   <div><button class="btn" type="submit">Aplicar</button></div>
 </form>
+
+{% if hday=='LABORABLE' %}
+<div class="box" style="margin-top:12px;">
+  <b>Turnos del feriado laborable</b>
+  <div class="muted" style="margin:4px 0 10px;">
+    Se trabaja un solo medio turno y las horas efectivamente trabajadas se pagan x2.
+    Este día no se compara contra la jornada semanal normal.
+  </div>
+  <form method="post" class="holiday-shifts">
+    <input type="hidden" name="action" value="save_holiday_shifts">
+    <input type="hidden" name="d" value="{{d}}">
+    {% for hs in holiday_shift_rows %}
+    <div class="holiday-shift-item">
+      <label class="muted">{{hs.employee}}</label><br>
+      <select name="{{hs.key}}_holiday_shift">
+        <option value="OFF" {% if hs.shift=='OFF' %}selected{% endif %}>-</option>
+        <option value="MORNING" {% if hs.shift=='MORNING' %}selected{% endif %}>Mañana</option>
+        <option value="AFTERNOON" {% if hs.shift=='AFTERNOON' %}selected{% endif %}>Tarde</option>
+      </select>
+    </div>
+    {% endfor %}
+    <div><button class="btn" type="submit">Aplicar turnos</button></div>
+  </form>
+</div>
+{% endif %}
 
 {% if err %}<div class="box" style="border-color:#ffb866;background:#ffe6d6;"><b>Error:</b> {{err}}</div>{% endif %}
 {% if msg %}<div class="box" style="border-color:#7ad2a4;background:#dff5e6;"><b>{{msg}}</b></div>{% endif %}
@@ -471,6 +499,7 @@ ASISTENCIA_HTML = """
         <td rowspan="2" class="hours-cell">
           <b>{{r.worked_time}}</b>
           {% if r.compensated %}<div class="muted">compensado</div>{% endif %}
+          {% if r.holiday_double %}<div class="holiday-double">paga x2</div>{% endif %}
           {% if r.generic_schedule_note %}<div class="day-warning">Horario distinto - agregar nota</div>{% endif %}
         </td>
         <td rowspan="2" class="detail-cell">
@@ -493,7 +522,13 @@ ASISTENCIA_HTML = """
           <b>{{r.employee}}</b>
           {% if r.chip %}<br><span class="chip {{r.chip_class}}">{{r.chip}}</span>{% elif r.novelty %}<div class="muted">{{r.novelty}}</div>{% endif %}
         </td>
-        <td class="turn-cell">Corrido</td>
+        <td class="turn-cell">
+          {% if r.holiday_double %}
+            {{ 'Mañana' if r.single_period == 'morning' else 'Tarde' }}
+          {% else %}
+            Corrido
+          {% endif %}
+        </td>
 
         {% if r.single_period == 'morning' %}
           <td><input class="w-time {{'preset' if r.mi_preset else ''}}" type="time" name="{{r.key}}_mi" value="{{r.morning_in}}" {% if r.lock_times %}readonly{% endif %}></td>
@@ -520,6 +555,7 @@ ASISTENCIA_HTML = """
         <td class="hours-cell">
           <b>{{r.worked_time}}</b>
           {% if r.compensated %}<div class="muted">compensado</div>{% endif %}
+          {% if r.holiday_double %}<div class="holiday-double">paga x2</div>{% endif %}
           {% if r.generic_schedule_note %}<div class="day-warning">Horario distinto - agregar nota</div>{% endif %}
         </td>
         <td class="detail-cell">
@@ -1002,11 +1038,103 @@ def register_attendance_routes(
                 h = (request.form.get('hday') or '').strip().upper()
                 if h not in ('', 'LABORABLE', 'NO_LABORABLE'):
                     h = ''
+                previous_hday = (hday or '').upper().strip()
                 attendance_service.set_holiday_type(day_obj, h)
+
+                # Si se desmarca un feriado laborable de lunes a viernes,
+                # restaura el patrón semanal base que había sido reemplazado
+                # por el override Mañana/Tarde/OFF de ese día.
+                if (
+                    previous_hday == 'LABORABLE'
+                    and h != 'LABORABLE'
+                    and day_obj.weekday() < 5
+                ):
+                    monday = attendance_service.week_monday(day_obj)
+                    for user in attendance_service.collaborators(
+                        include_inactive=False
+                    ):
+                        base = attendance_service.weekly_weekday_draft(
+                            user,
+                            monday,
+                        )
+                        attendance_service.upsert_weekly_schedule(
+                            user.id,
+                            day_obj,
+                            base.get('layout') or 'CORTADO',
+                            base.get('morning_in') or '',
+                            base.get('morning_out') or '',
+                            base.get('afternoon_in') or '',
+                            base.get('afternoon_out') or '',
+                        )
+
                 db.session.commit()
                 backup_caja_local_y_drive()
                 msg = 'Feriado aplicado.'
                 return redirect(url_for('asistencia', d=d, emp=empf, start=start, end=end, novf=novf))
+            except Exception as ex:
+                db.session.rollback()
+                err = str(ex)
+
+
+        if request.method == 'POST' and err is None and (request.form.get('action') or '').strip() == 'save_holiday_shifts':
+            try:
+                if (attendance_service.get_holiday_type(day_obj) or '').upper().strip() != 'LABORABLE':
+                    raise ValueError('El día no está marcado como feriado laborable.')
+
+                for emp_name in active_employees:
+                    key = attendance_service.emp_key(emp_name)
+                    shift = (
+                        request.form.get(f'{key}_holiday_shift')
+                        or 'OFF'
+                    ).strip().upper()
+                    if shift not in ('OFF', 'MORNING', 'AFTERNOON'):
+                        raise ValueError(f'Turno de feriado inválido para {emp_name}.')
+
+                    attendance_service.upsert_laborable_holiday_schedule_for_employee(
+                        emp_name,
+                        day_obj,
+                        shift,
+                    )
+                    expected_holiday = attendance_service.saturday_expected_for_shift(
+                        shift
+                    )
+
+                    row = Attendance.query.filter_by(
+                        day=day_obj,
+                        employee=emp_name,
+                    ).first()
+                    if row is not None:
+                        auto_mode = (row.mode or 'AUTO').upper() == 'AUTO'
+                        if shift == 'MORNING':
+                            if auto_mode:
+                                row.morning_in = expected_holiday.get('morning_in') or None
+                                row.morning_out = expected_holiday.get('morning_out') or None
+                            row.afternoon_in = None
+                            row.afternoon_out = None
+                        elif shift == 'AFTERNOON':
+                            if auto_mode:
+                                row.afternoon_in = expected_holiday.get('afternoon_in') or None
+                                row.afternoon_out = expected_holiday.get('afternoon_out') or None
+                            row.morning_in = None
+                            row.morning_out = None
+                        else:
+                            row.morning_in = None
+                            row.morning_out = None
+                            row.afternoon_in = None
+                            row.afternoon_out = None
+
+                db.session.commit()
+                backup_caja_local_y_drive()
+                return redirect(
+                    url_for(
+                        'asistencia',
+                        d=d,
+                        emp=empf,
+                        start=start,
+                        end=end,
+                        novf=novf,
+                    )
+                )
             except Exception as ex:
                 db.session.rollback()
                 err = str(ex)
@@ -1095,7 +1223,12 @@ def register_attendance_routes(
                 db.session.rollback()
                 err = str(ex)
 
-        if request.method == 'POST' and err is None and (request.form.get('action') or '').strip() != 'save_times':
+        if (
+            request.method == 'POST'
+            and err is None
+            and (request.form.get('action') or '').strip()
+            not in ('save_times', 'set_holiday', 'save_holiday_shifts')
+        ):
             try:
                 for emp_name in active_employees:
                     key = attendance_service.emp_key(emp_name)
@@ -1164,7 +1297,16 @@ def register_attendance_routes(
                     row.notes = (request.form.get(f'{key}_notes') or '').strip() or None
                     calc = attendance_service.compute_work_minutes_and_flags(row)
                     jornada_min = attendance_service.jornada_min_for_day(day_obj)
-                    if not (vac or nov == 'Vacaciones' or nov == 'Inasistencia'):
+                    is_laborable_holiday = (
+                        (attendance_service.get_holiday_type(day_obj) or '')
+                        .upper()
+                        .strip()
+                        == 'LABORABLE'
+                    )
+                    if (
+                        not is_laborable_holiday
+                        and not (vac or nov == 'Vacaciones' or nov == 'Inasistencia')
+                    ):
                         if calc['total_worked_min'] < jornada_min and not (row.novelty or ''):
                             raise ValueError(f"{emp_name}: si trabajo menos de {attendance_service.fmt_minutes(jornada_min)} debe cargar Novedad.")
                         if calc['total_worked_min'] > jornada_min and not (row.notes and row.notes.strip()):
@@ -1187,6 +1329,23 @@ def register_attendance_routes(
                 err = str(ex)
 
         hday = attendance_service.get_holiday_type(day_obj)
+        holiday_shift_rows = []
+        if (hday or '').upper().strip() == 'LABORABLE':
+            for emp_name in active_employees:
+                current_row = Attendance.query.filter_by(
+                    day=day_obj,
+                    employee=emp_name,
+                ).first()
+                holiday_shift_rows.append({
+                    'employee': emp_name,
+                    'key': attendance_service.emp_key(emp_name),
+                    'shift': attendance_service.laborable_holiday_shift_for_employee(
+                        emp_name,
+                        day_obj,
+                        current_row,
+                    ),
+                })
+
         rows = []
         auto_fix_commit = False
         for emp_name in active_employees:
@@ -1228,12 +1387,21 @@ def register_attendance_routes(
             ma = attendance_service.diff_minutes(ai, ao)
             cons_rows = AttendanceConsumption.query.filter_by(attendance_id=row.id).order_by(AttendanceConsumption.idx.asc()).all()
             calc = attendance_service.compute_work_minutes_and_flags(row)
+            holiday_double = (
+                (hday or '').upper().strip() == 'LABORABLE'
+                and not vac
+                and row.novelty not in ('Inasistencia', 'Delivery')
+            )
             display_minutes = (
-                int(calc['total_worked_min'] or 0)
-                + int(calc.get('compensation_min') or 0)
+                int(calc.get('payable_min') or 0)
+                if holiday_double
+                else (
+                    int(calc['total_worked_min'] or 0)
+                    + int(calc.get('compensation_min') or 0)
+                )
             )
             worked_time = attendance_service.fmt_minutes(display_minutes)
-            compensated = bool(calc.get('compensation_min'))
+            compensated = bool(calc.get('compensation_min')) and not holiday_double
             warn_text = ' | '.join(calc['warnings']) if calc['warnings'] else ''
             layout = attendance_service.turn_layout(exp)
             is_off = layout == 'OFF'
@@ -1292,7 +1460,8 @@ def register_attendance_routes(
             )
 
             generic_schedule_note = bool(
-                has_real_mark
+                (hday or '').upper().strip() != 'LABORABLE'
+                and has_real_mark
                 and schedule_differs
                 and not specific_incident
                 and not has_novelty
@@ -1328,6 +1497,7 @@ def register_attendance_routes(
                 'afternoon_time': attendance_service.fmt_minutes(ma),
                 'worked_time': worked_time,
                 'compensated': compensated,
+                'holiday_double': holiday_double,
                 'generic_schedule_note': generic_schedule_note,
                 'layout': layout,
                 'is_off': is_off,
@@ -1376,6 +1546,7 @@ def register_attendance_routes(
             base_css=BASE_CSS,
             d=d,
             hday=hday,
+            holiday_shift_rows=holiday_shift_rows,
             ga=GROUP_A, gb=GROUP_B,
             rows=rows,
             novelty_items=NOVELTY_ITEMS,

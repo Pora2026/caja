@@ -373,8 +373,17 @@ class AttendanceCoreService:
     def expected_times_for_employee(self, emp: str, d: date, attendance=None) -> dict:
         """
         La planificación semanal es la fuente principal.
+        En feriado laborable, el día se trata como un sábado especial:
+        Mañana / Tarde / OFF, con override propio por fecha.
         Si no existe, conserva la lógica A/B histórica como fallback.
         """
+        if (self.get_holiday_type(d) or "").upper().strip() == "LABORABLE":
+            return self.laborable_holiday_expected_for_employee(
+                emp,
+                d,
+                attendance,
+            )
+
         schedule = self.weekly_schedule_for_employee_day(emp, d)
         if schedule is not None:
             return self._schedule_dict(schedule)
@@ -613,6 +622,76 @@ class AttendanceCoreService:
             "afternoon_in": "",
             "afternoon_out": "",
         }
+
+
+    def laborable_holiday_shift_for_employee(
+        self,
+        emp: str,
+        d: date,
+        attendance=None,
+    ) -> str:
+        """
+        Feriado laborable: se comporta como un sábado especial.
+
+        Si ya existe un override diario explícito con formato de medio turno
+        (Mañana/Tarde/OFF), se respeta. Un horario semanal normal de ese día
+        no se toma como turno de feriado.
+        """
+        schedule = self.weekly_schedule_for_employee_day(emp, d)
+        if schedule is not None:
+            current = self._schedule_dict(schedule)
+            current_sig = self._schedule_signature(current)
+            for shift in ("OFF", "MORNING", "AFTERNOON"):
+                candidate = self.saturday_expected_for_shift(shift)
+                if current_sig == self._schedule_signature(candidate):
+                    return shift
+
+        g = None
+        if attendance is not None:
+            g = getattr(attendance, "group_code", None)
+        if g not in ("A", "B"):
+            g = self.group_for_employee_on_day(emp, d)
+
+        return "MORNING" if g == "A" else "AFTERNOON"
+
+    def laborable_holiday_expected_for_employee(
+        self,
+        emp: str,
+        d: date,
+        attendance=None,
+    ) -> dict:
+        shift = self.laborable_holiday_shift_for_employee(
+            emp,
+            d,
+            attendance,
+        )
+        out = self.saturday_expected_for_shift(shift)
+        out["holiday_shift"] = shift
+        return out
+
+    def upsert_laborable_holiday_schedule(
+        self,
+        user_id: int,
+        d: date,
+        shift: str,
+    ):
+        """Guarda la excepción diaria Mañana/Tarde/OFF de un feriado laborable."""
+        shift = (shift or "").strip().upper()
+        if shift not in ("OFF", "MORNING", "AFTERNOON"):
+            raise ValueError("Turno de feriado inválido.")
+        return self.upsert_saturday_schedule(user_id, d, shift)
+
+    def upsert_laborable_holiday_schedule_for_employee(
+        self,
+        emp: str,
+        d: date,
+        shift: str,
+    ):
+        """Versión por nombre para que la ruta no dependa del modelo User."""
+        user = self._user_for_employee_name(emp)
+        if user is None:
+            raise ValueError(f"No se encontró el colaborador {emp}.")
+        return self.upsert_laborable_holiday_schedule(user.id, d, shift)
 
     def weekly_saturday_draft(self, user, saturday: date) -> dict:
         current = self.weekly_schedule_for_user_day(user.id, saturday)
@@ -895,7 +974,12 @@ class AttendanceCoreService:
         )
 
         layout = (exp.get('layout') or self.turn_layout(exp)).upper()
-        compensation_min = self.corrido_compensation_minutes(d, exp)
+        hday = (self.get_holiday_type(d) or '').upper().strip()
+        compensation_min = (
+            0
+            if hday == 'LABORABLE'
+            else self.corrido_compensation_minutes(d, exp)
+        )
         jornada_min = planned_work_min + compensation_min
         use_morning = bool(
             exp.get('morning_in') or exp.get('morning_out')
@@ -916,7 +1000,6 @@ class AttendanceCoreService:
             (use_afternoon and (a.afternoon_in or a.afternoon_out))
         )
 
-        hday = (self.get_holiday_type(d) or '').upper().strip()
         if a.novelty == 'Vacaciones' or self.is_vacation(emp, d):
             return {'total_worked_min': planned_work_min, 'payable_min': jornada_min, 'tardy_min': 0, 'rp_unpaid_min': 0, 'sick_unpaid_min': 0, 'compensation_min': compensation_min, 'warnings': ['Vacaciones'], 'group': g, 'exp': exp}
         if a.novelty == 'Inasistencia':
@@ -973,10 +1056,11 @@ class AttendanceCoreService:
             warnings.append('Curso')
         if a.novelty == 'Tardanza' and tardy_min > 0:
             warnings.append(f'Tardanza: {tardy_min} min')
-        if payable < jornada_min and (not (a.novelty or '').strip()):
-            warnings.append('! Faltan horas: carga novedad')
-        if payable > jornada_min and (not (a.notes or '').strip()):
-            warnings.append('! Horas extra: justifica en notas')
+        if hday != 'LABORABLE':
+            if payable < jornada_min and (not (a.novelty or '').strip()):
+                warnings.append('! Faltan horas: carga novedad')
+            if payable > jornada_min and (not (a.notes or '').strip()):
+                warnings.append('! Horas extra: justifica en notas')
         if use_morning and (a.morning_in or a.morning_out):
             mi = a.morning_in or (exp.get('morning_in') or '')
             mo = a.morning_out or (exp.get('morning_out') or '')
@@ -1055,12 +1139,13 @@ class AttendanceCoreService:
         elif hday == 'NO_LABORABLE':
             payable = int(jornada_min)
             warnings.append('Feriado no laborable: paga normal')
-        if payable < jornada_min:
-            if total_worked > 0 and (not (a.novelty or '').strip()):
-                warnings.append('! Menos horas: carga una Novedad')
-        if payable > jornada_min:
-            if not (a.notes or '').strip():
-                warnings.append('! Horas extra: carga Nota')
+        if hday != 'LABORABLE':
+            if payable < jornada_min:
+                if total_worked > 0 and (not (a.novelty or '').strip()):
+                    warnings.append('! Menos horas: carga una Novedad')
+            if payable > jornada_min:
+                if not (a.notes or '').strip():
+                    warnings.append('! Horas extra: carga Nota')
         return {'total_worked_min': total_worked, 'payable_min': payable, 'tardy_min': tardy_min, 'rp_unpaid_min': rp_unpaid, 'sick_unpaid_min': sick_unpaid, 'compensation_min': compensation_min, 'warnings': warnings, 'group': g, 'exp': exp}
 
     def attendance_has_stored_payload(self, row) -> bool:
