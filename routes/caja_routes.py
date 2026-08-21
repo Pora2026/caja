@@ -73,6 +73,9 @@ def register_caja_routes(
     caja_calc_ingreso_neto,
     caja_cash_bruto,
     caja_is_placeholder_shift,
+    caja_sync_day_callback=None,
+    caja_sync_range_callback=None,
+    caja_sync_start_date="2026-08-13",
 ):
     def get_caja_summary(
         limit=200,
@@ -128,6 +131,11 @@ def register_caja_routes(
           vertical-align:middle;
         }
         .summary-table td.wrapday{white-space:normal;}
+        .sync-box{margin:14px 0; border:1px solid #d0d0d0; border-radius:12px; padding:12px; background:#fafafa;}
+        .sync-form{display:flex; gap:10px; flex-wrap:wrap; align-items:end;}
+        .sync-form label{display:block; font-size:12px; color:#666;}
+        .sync-ok{margin-top:8px; color:#0f5132; font-size:13px;}
+        .sync-error{margin-top:8px; color:#842029; font-size:13px;}
       </style>
     </head>
     <body class="{{ 'holiday-bg' if hday else '' }}">
@@ -153,6 +161,26 @@ def register_caja_routes(
         <a class="btn" href="{{ url_for('import_caja_json') }}">Importar JSON</a>
       </div>
     </div>
+
+    {% if is_admin and sync_enabled %}
+      <div class="sync-box">
+        <b>Sincronización CAJA → PORÁ</b>
+        <div class="smallnote">Envía nuevamente todos los días completos del rango. No duplica registros en PORÁ.</div>
+        <form method="post" action="{{ url_for('sync_pora_range') }}" class="sync-form" style="margin-top:8px;">
+          <div>
+            <label>Desde</label>
+            <input type="date" name="start" min="{{sync_start_min}}" value="{{sync_start_default}}" required>
+          </div>
+          <div>
+            <label>Hasta</label>
+            <input type="date" name="end" min="{{sync_start_min}}" value="{{sync_end_default}}" required>
+          </div>
+          <button class="btn" type="submit">Sincronizar con PORÁ</button>
+        </form>
+        {% if sync_msg %}<div class="sync-ok"><b>{{sync_msg}}</b></div>{% endif %}
+        {% if sync_error %}<div class="sync-error"><b>{{sync_error}}</b></div>{% endif %}
+      </div>
+    {% endif %}
 
     <h2>Turnos del dia</h2>
     <table class="tight">
@@ -1253,8 +1281,38 @@ def register_caja_routes(
             turn=turn,
             resp=resp,
             responsibles=responsibles,
-            weekday_name=weekday_name
+            weekday_name=weekday_name,
+            is_admin=bool(u and u.role == "admin"),
+            sync_enabled=bool(caja_sync_range_callback),
+            sync_start_min=str(caja_sync_start_date),
+            sync_start_default=max(str(caja_sync_start_date), start),
+            sync_end_default=end,
+            sync_msg=request.args.get("sync_msg") or "",
+            sync_error=request.args.get("sync_error") or "",
         )
+
+    @app.route("/caja/sync/pora", methods=["POST"])
+    @login_required
+    def sync_pora_range():
+        user = current_user()
+        if not user or user.role != "admin":
+            abort(403)
+        if not caja_sync_range_callback:
+            return redirect(url_for("caja_index", sync_error="Sincronización no disponible."))
+
+        start_s = (request.form.get("start") or "").strip()
+        end_s = (request.form.get("end") or "").strip()
+        try:
+            start_day = date.fromisoformat(start_s)
+            end_day = date.fromisoformat(end_s)
+            result = caja_sync_range_callback(start_day, end_day)
+            msg = (
+                f"PORÁ: {result['sent']} enviados, "
+                f"{result['failed']} fallidos, {result['skipped']} omitidos."
+            )
+            return redirect(url_for("caja_index", d=end_s, start=start_s, end=end_s, sync_msg=msg))
+        except Exception as exc:
+            return redirect(url_for("caja_index", d=end_s or start_s, sync_error=str(exc)[:220]))
 
     @app.route("/caja/open/<turn>", methods=["GET","POST"])
     @login_required
@@ -1458,6 +1516,13 @@ def register_caja_routes(
         db.session.add(c)
         db.session.commit()
         backup_caja_local_y_drive(force=True)
+        # Sólo el cierre de Tarde consolida el día completo para PORÁ.
+        # La sincronización ocurre después del commit y nunca bloquea el cierre.
+        if s.turn == "AFTERNOON" and caja_sync_day_callback:
+            try:
+                caja_sync_day_callback(s.day)
+            except Exception:
+                pass
         return redirect(url_for("caja_index", d=d))
 
 
@@ -1567,6 +1632,13 @@ def register_caja_routes(
 
             db.session.commit()
             backup_caja_local_y_drive()
+            # Si el día ya está consolidado (Mañana + Tarde cerrados), una
+            # edición vuelve a enviar el snapshot completo e idempotente.
+            if caja_sync_day_callback:
+                try:
+                    caja_sync_day_callback(s.day)
+                except Exception:
+                    pass
             return redirect(url_for("shift", id=id, d=d))
 
         return render_template_string(

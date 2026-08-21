@@ -86,13 +86,19 @@ class WholesaleAlertsTests(unittest.TestCase):
             '"/mayoristas/alerts.js"',
             "confirmar-enviado",
             "confirmar-entregado",
-            "POLL_MS = 60000",
+            "POLL_MS = 2 * 60 * 1000",
         ):
             self.assertIn(token, routes)
         self.assertIn("ENVÍO NO CONFIRMADO", (ROOT / "services" / "wholesale_service.py").read_text(encoding="utf-8"))
         self.assertGreaterEqual(app.count('/mayoristas/alerts.js'), 2)
         self.assertIn("current_user=current_user", app)
         self.assertIn("mobile_current_user=mobile_current_user", app)
+
+    def test_polling_stops_when_session_is_not_authenticated(self):
+        routes = (ROOT / "routes" / "wholesale_routes.py").read_text(encoding="utf-8")
+        self.assertIn("function stopPolling()", routes)
+        self.assertIn("response.status === 401 || response.redirected", routes)
+        self.assertIn("window.clearInterval(pollingTimer)", routes)
 
 
 if __name__ == "__main__":

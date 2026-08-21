@@ -16,6 +16,11 @@ class Config:
 
     SECRET_KEY = os.environ.get("SECRET_KEY", "dev-local-caja")
     SQLALCHEMY_TRACK_MODIFICATIONS = False
+    # Integración unidireccional CAJA -> PORÁ.
+    PORA_SYNC_BASE_URL = os.environ.get("PORA_SYNC_BASE_URL", "")
+    CAJA_SYNC_TOKEN = os.environ.get("CAJA_SYNC_TOKEN", "")
+    CAJA_SYNC_START_DATE = os.environ.get("CAJA_SYNC_START_DATE", "2026-08-13")
+    PORA_SYNC_TIMEOUT_SECONDS = float(os.environ.get("PORA_SYNC_TIMEOUT_SECONDS", "2.5"))
 
 
 def project_base_dir() -> Path:
@@ -84,6 +89,12 @@ def configure_app(app: Flask, base_dir: str | Path | None = None) -> Flask:
     )
     app.config["SQLALCHEMY_DATABASE_URI"] = database_uri
     app.config["SQLALCHEMY_TRACK_MODIFICATIONS"] = False
+    app.config["PORA_SYNC_BASE_URL"] = os.environ.get("PORA_SYNC_BASE_URL", Config.PORA_SYNC_BASE_URL)
+    app.config["CAJA_SYNC_TOKEN"] = os.environ.get("CAJA_SYNC_TOKEN", Config.CAJA_SYNC_TOKEN)
+    app.config["CAJA_SYNC_START_DATE"] = os.environ.get("CAJA_SYNC_START_DATE", Config.CAJA_SYNC_START_DATE)
+    app.config["PORA_SYNC_TIMEOUT_SECONDS"] = float(
+        os.environ.get("PORA_SYNC_TIMEOUT_SECONDS", str(Config.PORA_SYNC_TIMEOUT_SECONDS))
+    )
     app.config["DB_PATH"] = database_path
 
     if database_uri.lower().startswith("postgresql://"):

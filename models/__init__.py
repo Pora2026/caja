@@ -9,6 +9,7 @@ from models.attendance import (
     Vacation,
 )
 from models.advances import AdvanceRequest
+from models.caja_sync import CajaSyncOutbox
 from models.wholesale import (
     WholesaleCustomer,
     WholesaleProduct,
@@ -31,6 +32,7 @@ __all__ = [
     "Vacation",
     "CalendarDay",
     "AdvanceRequest",
+    "CajaSyncOutbox",
     "WholesaleCustomer",
     "WholesaleProduct",
     "WholesaleOrder",

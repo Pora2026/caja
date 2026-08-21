@@ -225,7 +225,7 @@ def register_wholesale_routes(
   window.__poraWholesaleAlertsLoaded = true;
 
   const API = '/mayoristas/api/alertas';
-  const POLL_MS = 60000;
+  const POLL_MS = 2 * 60 * 1000;
   const OVERDUE_REPEAT_MS = 5 * 60 * 1000;
   const STORAGE_ENABLED = 'pora_wh_sound_enabled';
   const STORAGE_SOUND = 'pora_wh_sound_model';
@@ -240,6 +240,8 @@ def register_wholesale_routes(
   let baseTitle = document.title || 'PORA';
   let audioContext = null;
   let authenticated = false;
+  let pollingTimer = null;
+  let pollingDisabled = false;
   let settingsBuilt = false;
   let notifiedLevels = new Map();
   let overdueLastPlayed = new Map();
@@ -559,10 +561,22 @@ def register_wholesale_routes(
     });
   }
 
+  function stopPolling(){
+    pollingDisabled = true;
+    if(pollingTimer !== null){
+      window.clearInterval(pollingTimer);
+      pollingTimer = null;
+    }
+  }
+
   async function refreshAlerts(){
+    if(pollingDisabled) return;
     try{
       const response = await fetch(API, {credentials:'same-origin', headers:{'Accept':'application/json'}});
-      if(response.status === 401 || response.redirected) return;
+      if(response.status === 401 || response.redirected){
+        stopPolling();
+        return;
+      }
       if(!response.ok) return;
       authenticated = true;
       ensureSoundSettings();
@@ -579,12 +593,12 @@ def register_wholesale_routes(
     ensureStyles();
     const unlockAudio = ()=>{
       ensureAudioContext();
-      window.setTimeout(refreshAlerts, 150);
+      if(!pollingDisabled) window.setTimeout(refreshAlerts, 150);
     };
     document.addEventListener('pointerdown', unlockAudio, {once:true, passive:true});
     document.addEventListener('keydown', unlockAudio, {once:true});
     refreshAlerts();
-    window.setInterval(refreshAlerts, POLL_MS);
+    pollingTimer = window.setInterval(refreshAlerts, POLL_MS);
   }
 
   if(document.readyState === 'loading') document.addEventListener('DOMContentLoaded', start);

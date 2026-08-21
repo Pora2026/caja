@@ -17,6 +17,7 @@ from services.caja_service import (
     calc_ingreso_neto as caja_calc_ingreso_neto,
     calc_ending_calc as caja_calc_ending_calc,
 )
+from services.caja_sync_service import CajaPoraSyncService
 from services.caja_flow_service import (
     prev_turn_of as caja_prev_turn_of,
     get_locked_opening_cash as caja_get_locked_opening_cash,
@@ -68,6 +69,7 @@ from models import (
     WholesaleOrderItem,
     WholesaleRecurringPlan,
     WholesaleRecurringPlanItem,
+    CajaSyncOutbox,
 )
 from infrastructure.database import (
     ensure_columns_attendance as database_ensure_columns_attendance,
@@ -1111,6 +1113,30 @@ def admin_fix_responsables():
 
 
 # ==============================
+# SINCRONIZACION CAJA -> PORA
+# ==============================
+caja_pora_sync_service = CajaPoraSyncService(
+    db=db,
+    Shift=Shift,
+    ShiftClose=ShiftClose,
+    CashExpense=CashExpense,
+    CajaSyncOutbox=CajaSyncOutbox,
+    calc_ingreso_neto=caja_calc_ingreso_neto,
+    base_url=app.config.get("PORA_SYNC_BASE_URL"),
+    token=app.config.get("CAJA_SYNC_TOKEN"),
+    start_date=app.config.get("CAJA_SYNC_START_DATE", "2026-08-13"),
+    timeout_seconds=app.config.get("PORA_SYNC_TIMEOUT_SECONDS", 2.5),
+)
+
+def sync_caja_day_to_pora(day_obj):
+    return caja_pora_sync_service.queue_and_try_sync(day_obj)
+
+
+def sync_caja_range_to_pora(start_obj=None, end_obj=None):
+    return caja_pora_sync_service.sync_closed_range(start_obj, end_obj)
+
+
+# ==============================
 # REGISTRO CENTRAL DE RUTAS DE CAJA
 # ==============================
 register_caja_routes(
@@ -1151,6 +1177,9 @@ register_caja_routes(
     caja_calc_ingreso_neto=caja_calc_ingreso_neto,
     caja_cash_bruto=caja_cash_bruto,
     caja_is_placeholder_shift=caja_is_placeholder_shift,
+    caja_sync_day_callback=sync_caja_day_to_pora,
+    caja_sync_range_callback=sync_caja_range_to_pora,
+    caja_sync_start_date=app.config.get("CAJA_SYNC_START_DATE", "2026-08-13"),
 )
 
 
