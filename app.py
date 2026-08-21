@@ -24,6 +24,7 @@ from services.caja_flow_service import (
     get_caja_summary as caja_get_caja_summary,
 )
 from services.attendance_core_service import AttendanceCoreService
+from services.wholesale_service import WholesaleService
 from services.delivery_service import (
     DELIVERY_SHIFT_PRESETS,
     delivery_hours_decimal as delivery_calc_hours_decimal,
@@ -47,6 +48,7 @@ from routes.mobile_routes import register_mobile_routes
 from routes.attendance_routes import register_attendance_routes
 from routes.attendance_io_routes import register_attendance_io_routes
 from routes.caja_routes import register_caja_routes
+from routes.wholesale_routes import register_wholesale_routes
 from extensions import db
 from models import (
     User,
@@ -60,6 +62,12 @@ from models import (
     Vacation,
     CalendarDay,
     AdvanceRequest,
+    WholesaleCustomer,
+    WholesaleProduct,
+    WholesaleOrder,
+    WholesaleOrderItem,
+    WholesaleRecurringPlan,
+    WholesaleRecurringPlanItem,
 )
 from infrastructure.database import (
     ensure_columns_attendance as database_ensure_columns_attendance,
@@ -562,6 +570,7 @@ BASE_CSS = """
   .chip-vac{background:#cfcfcf; border-color:#a9a9a9;}
   .chip-curso{background:#cfe7ff; border-color:#89bfff;}
 </style>
+<script defer src="/mayoristas/alerts.js"></script>
 """
 
 # ==============================
@@ -571,6 +580,29 @@ register_core_routes(
     app,
     base_css=BASE_CSS,
     backup_callback=backup_caja_local_y_drive,
+)
+
+
+# ==============================
+# REGISTRO CENTRAL DE MAYORISTAS
+# ==============================
+wholesale_service = WholesaleService(
+    db=db,
+    WholesaleCustomer=WholesaleCustomer,
+    WholesaleProduct=WholesaleProduct,
+    WholesaleOrder=WholesaleOrder,
+    WholesaleOrderItem=WholesaleOrderItem,
+    WholesaleRecurringPlan=WholesaleRecurringPlan,
+    WholesaleRecurringPlanItem=WholesaleRecurringPlanItem,
+)
+
+register_wholesale_routes(
+    app,
+    login_required=login_required,
+    current_user=current_user,
+    mobile_current_user=mobile_current_user,
+    wholesale_service=wholesale_service,
+    BASE_CSS=BASE_CSS,
 )
 
 
@@ -658,6 +690,7 @@ MOBILE_BASE_CSS = """
   .decide-form .comment{width:100%; box-sizing:border-box; padding:10px 12px; border-radius:14px; border:1px solid rgba(255,255,255,0.12); background:rgba(255,255,255,0.06); color:#fff; font-size:14px;}
   .decide-form .actions{display:flex; gap:10px; align-items:center; justify-content:flex-start; flex-wrap:wrap;}
 </style>
+<script defer src="/mayoristas/alerts.js"></script>
 """
 
 M_LOGIN_HTML = """

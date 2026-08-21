@@ -60,6 +60,12 @@ class ModelExtractionTests(unittest.TestCase):
             "calendar_day",
             "advance_request",
             "weekly_schedule",
+            "wholesale_customer",
+            "wholesale_product",
+            "wholesale_order",
+            "wholesale_order_item",
+            "wholesale_recurring_plan",
+            "wholesale_recurring_plan_item",
         }
         with self.app.app_context():
             db.create_all()

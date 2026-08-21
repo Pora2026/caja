@@ -200,6 +200,11 @@ def register_core_routes(
         </a>
         {% endif %}
 
+        <a class="card" href="{{ url_for('wholesale_index') }}">
+          <p class="t">Mayoristas</p>
+          <p class="d">Clientes, productos, pedidos y entregas mayoristas.</p>
+        </a>
+
       </div>
     </body>
     </html>

@@ -9,6 +9,14 @@ from models.attendance import (
     Vacation,
 )
 from models.advances import AdvanceRequest
+from models.wholesale import (
+    WholesaleCustomer,
+    WholesaleProduct,
+    WholesaleOrder,
+    WholesaleOrderItem,
+    WholesaleRecurringPlan,
+    WholesaleRecurringPlanItem,
+)
 
 
 __all__ = [
@@ -23,4 +31,10 @@ __all__ = [
     "Vacation",
     "CalendarDay",
     "AdvanceRequest",
+    "WholesaleCustomer",
+    "WholesaleProduct",
+    "WholesaleOrder",
+    "WholesaleOrderItem",
+    "WholesaleRecurringPlan",
+    "WholesaleRecurringPlanItem",
 ]
