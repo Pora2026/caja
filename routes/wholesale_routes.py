@@ -229,12 +229,18 @@ def register_wholesale_routes(
   const OVERDUE_REPEAT_MS = 5 * 60 * 1000;
   const STORAGE_ENABLED = 'pora_wh_sound_enabled';
   const STORAGE_SOUND = 'pora_wh_sound_model';
+  const STORAGE_VOLUME = 'pora_wh_sound_volume';
   const SOUND_MODELS = [
     {id:'bell', label:'Campana'},
     {id:'double', label:'Doble tono'},
     {id:'short', label:'Beep corto'},
     {id:'triple', label:'Triple aviso'},
     {id:'soft', label:'Timbre suave'}
+  ];
+  const VOLUME_LEVELS = [
+    {id:'low', label:'Bajo', gain:0.14},
+    {id:'medium', label:'Medio', gain:0.28},
+    {id:'high', label:'Alto', gain:0.50}
   ];
 
   let baseTitle = document.title || 'PORA';
@@ -272,6 +278,21 @@ def register_wholesale_routes(
     window.localStorage.setItem(STORAGE_SOUND, safe);
   }
 
+  function readVolume(){
+    const stored = window.localStorage.getItem(STORAGE_VOLUME) || 'high';
+    return VOLUME_LEVELS.some(x => x.id === stored) ? stored : 'high';
+  }
+
+  function writeVolume(value){
+    const safe = VOLUME_LEVELS.some(x => x.id === value) ? value : 'high';
+    window.localStorage.setItem(STORAGE_VOLUME, safe);
+  }
+
+  function currentVolumeGain(){
+    const level = VOLUME_LEVELS.find(x => x.id === readVolume());
+    return level ? level.gain : 0.50;
+  }
+
   function ensureAudioContext(){
     if(!readEnabled()) return null;
     const Ctx = window.AudioContext || window.webkitAudioContext;
@@ -304,7 +325,7 @@ def register_wholesale_routes(
     const ctx = ensureAudioContext();
     if(!ctx || ctx.state === 'suspended') return false;
     const boost = level === 'OVERDUE' ? 1.12 : 1;
-    const v = Math.min(0.16, 0.095 * boost);
+    const v = Math.min(0.60, currentVolumeGain() * boost);
 
     if(model === 'double'){
       tone(ctx, 660, 0.00, 0.18, v, 'sine');
@@ -415,6 +436,19 @@ def register_wholesale_routes(
     soundRow.appendChild(select);
     panel.appendChild(soundRow);
 
+    const volumeRow = el('label','pora-wh-sound-row');
+    volumeRow.appendChild(el('span','', 'Volumen'));
+    const volumeSelect = document.createElement('select');
+    VOLUME_LEVELS.forEach(level => {
+      const option = document.createElement('option');
+      option.value = level.id;
+      option.textContent = level.label;
+      option.selected = level.id === readVolume();
+      volumeSelect.appendChild(option);
+    });
+    volumeRow.appendChild(volumeSelect);
+    panel.appendChild(volumeRow);
+
     const preview = el('button','pora-wh-sound-preview','▶ Probar sonido');
     preview.type = 'button';
     panel.appendChild(preview);
@@ -427,6 +461,7 @@ def register_wholesale_routes(
     enabled.addEventListener('change',()=>{
       writeEnabled(enabled.checked);
       select.disabled = !enabled.checked;
+      volumeSelect.disabled = !enabled.checked;
       preview.disabled = !enabled.checked;
       updateSoundToggleLabel();
       if(enabled.checked){
@@ -439,12 +474,17 @@ def register_wholesale_routes(
       updateSoundToggleLabel();
       previewSound();
     });
+    volumeSelect.addEventListener('change',()=>{
+      writeVolume(volumeSelect.value);
+      previewSound();
+    });
     preview.addEventListener('click',()=>previewSound());
     document.addEventListener('click',(event)=>{
       if(!wrap.contains(event.target)) panel.classList.remove('open');
     });
 
     select.disabled = !enabled.checked;
+    volumeSelect.disabled = !enabled.checked;
     preview.disabled = !enabled.checked;
     wrap.appendChild(toggle);
     wrap.appendChild(panel);
