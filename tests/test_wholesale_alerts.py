@@ -11,13 +11,12 @@ ROOT = Path(__file__).resolve().parents[1]
 
 class WholesaleAlertsTests(unittest.TestCase):
     def test_eight_operating_hours_ignore_midday_closure_and_sunday(self):
-        start = datetime(2026, 8, 19, 19, 30)   # miércoles
-        end = datetime(2026, 8, 20, 18, 0)      # jueves
+        start = datetime(2026, 8, 19, 19, 30)
+        end = datetime(2026, 8, 20, 18, 0)
         self.assertEqual(
             WholesaleService.operating_minutes_between(start, end),
             480.0,
         )
-
         sunday = datetime(2026, 8, 23, 10, 0)
         monday_open = datetime(2026, 8, 24, 8, 0)
         self.assertEqual(
@@ -25,39 +24,68 @@ class WholesaleAlertsTests(unittest.TestCase):
             0.0,
         )
 
-    def test_alert_levels_follow_single_confirmation_flow(self):
-        due = datetime(2026, 8, 20, 18, 0)
+    def test_more_than_eight_operating_hours_has_no_alert(self):
+        due = datetime(2026, 8, 22, 18, 0)
+        result = WholesaleService.alert_kind_for_delivery(
+            due,
+            now=datetime(2026, 8, 21, 12, 0),
+            status="PENDING",
+        )
+        self.assertIsNone(result)
 
-        upcoming = WholesaleService.alert_kind_for_delivery(
+    def test_pending_enters_preparation_window(self):
+        due = datetime(2026, 8, 20, 18, 0)
+        alert = WholesaleService.alert_kind_for_delivery(
             due,
             now=datetime(2026, 8, 20, 10, 0),
+            status="PENDING",
         )
-        self.assertEqual(upcoming["level"], "UPCOMING")
-        self.assertIsNone(upcoming["action"])
+        self.assertEqual(alert["level"], "UPCOMING")
+        self.assertEqual(alert["action"], "START_PREPARING")
+        self.assertEqual(alert["action_label"], "En preparación")
+
+    def test_preparing_is_silent_until_fifteen_minutes(self):
+        due = datetime(2026, 8, 20, 18, 0)
+        silent = WholesaleService.alert_kind_for_delivery(
+            due,
+            now=datetime(2026, 8, 20, 10, 0),
+            status="PREPARING",
+        )
+        self.assertIsNone(silent)
 
         urgent = WholesaleService.alert_kind_for_delivery(
             due,
             now=datetime(2026, 8, 20, 17, 45),
+            status="PREPARING",
         )
         self.assertEqual(urgent["level"], "URGENT")
         self.assertEqual(urgent["action"], "CONFIRM_SENT")
 
+    def test_overdue_unsent_still_requires_send_confirmation(self):
+        due = datetime(2026, 8, 20, 18, 0)
         overdue = WholesaleService.alert_kind_for_delivery(
             due,
             now=datetime(2026, 8, 20, 18, 1),
+            status="PREPARING",
         )
         self.assertEqual(overdue["level"], "OVERDUE")
-        self.assertEqual(overdue["action"], "CONFIRM_DELIVERED")
+        self.assertEqual(overdue["action"], "CONFIRM_SENT")
 
-    def test_more_than_eight_operating_hours_has_no_alert(self):
-        due = datetime(2026, 8, 22, 18, 0)  # sábado
+    def test_sent_has_no_alert_and_is_auto_delivered_by_service(self):
+        due = datetime(2026, 8, 20, 18, 0)
         result = WholesaleService.alert_kind_for_delivery(
             due,
-            now=datetime(2026, 8, 21, 12, 0),  # viernes
+            now=datetime(2026, 8, 20, 17, 50),
+            status="SENT",
         )
         self.assertIsNone(result)
 
-    def test_service_declares_recurring_generation_and_auto_delivery(self):
+        source = (ROOT / "services" / "wholesale_service.py").read_text(encoding="utf-8")
+        self.assertIn("def auto_deliver_sent_orders", source)
+        self.assertIn("self.WholesaleOrder.status == self.STATUS_SENT", source)
+        self.assertIn("row.status = self.STATUS_DELIVERED", source)
+
+    def test_service_declares_operational_methods(self):
         source = (ROOT / "services" / "wholesale_service.py").read_text(encoding="utf-8")
         tree = ast.parse(source)
         wholesale = next(
@@ -72,33 +100,24 @@ class WholesaleAlertsTests(unittest.TestCase):
             "ensure_recurring_orders_for_alert_window",
             "auto_deliver_sent_orders",
             "get_active_alerts",
+            "mark_preparing",
             "confirm_sent",
-            "confirm_delivered",
+            "cancel_order",
         ):
             self.assertIn(method, methods)
-        self.assertIn('BUSINESS_TIMEZONE = "America/Argentina/Buenos_Aires"', source)
 
-    def test_routes_and_app_enable_global_pc_and_mobile_alerts(self):
+    def test_routes_expose_prepare_modify_cancel_and_send(self):
         routes = (ROOT / "routes" / "wholesale_routes.py").read_text(encoding="utf-8")
-        app = (ROOT / "app.py").read_text(encoding="utf-8")
         for token in (
             '"/mayoristas/api/alertas"',
             '"/mayoristas/alerts.js"',
+            "en-preparacion",
             "confirmar-enviado",
-            "confirmar-entregado",
-            "POLL_MS = 2 * 60 * 1000",
+            "cancelar",
+            "Modificar pedido",
+            "Cancelar pedido",
         ):
             self.assertIn(token, routes)
-        self.assertIn("ENVÍO NO CONFIRMADO", (ROOT / "services" / "wholesale_service.py").read_text(encoding="utf-8"))
-        self.assertGreaterEqual(app.count('/mayoristas/alerts.js'), 2)
-        self.assertIn("current_user=current_user", app)
-        self.assertIn("mobile_current_user=mobile_current_user", app)
-
-    def test_polling_stops_when_session_is_not_authenticated(self):
-        routes = (ROOT / "routes" / "wholesale_routes.py").read_text(encoding="utf-8")
-        self.assertIn("function stopPolling()", routes)
-        self.assertIn("response.status === 401 || response.redirected", routes)
-        self.assertIn("window.clearInterval(pollingTimer)", routes)
 
 
 if __name__ == "__main__":

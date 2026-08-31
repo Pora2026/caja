@@ -196,38 +196,61 @@ class WholesaleService:
         return total_seconds / 60.0
 
     @classmethod
-    def alert_kind_for_delivery(cls, delivery_at: datetime, *, now: datetime):
-        """Devuelve el tipo de alerta y acción humana requerida.
+    def alert_kind_for_delivery(
+        cls,
+        delivery_at: datetime,
+        *,
+        now: datetime,
+        status: str = "PENDING",
+    ):
+        """Devuelve la alerta operativa según hora y estado del pedido.
 
-        - <= 8 horas operativas: aviso amarillo, sin confirmación.
-        - <= 15 minutos reloj: aviso naranja, confirmar Enviado.
-        - vencido: aviso rojo, confirmar Entregado.
+        - > 8 h operativas: sin alerta.
+        - <= 8 h operativas: Preparar pedido, sólo mientras está PENDING.
+        - PREPARING/READY: se silencia hasta los 15 min previos.
+        - <= 15 min: confirmar envío.
+        - vencido sin envío: confirmar envío, rojo/repetitivo.
+        - SENT/DELIVERED/CANCELLED: sin alerta; SENT se auto-entrega al vencer.
         """
+        status = (status or cls.STATUS_PENDING).upper()
+
+        if status in {
+            cls.STATUS_SENT,
+            cls.STATUS_DELIVERED,
+            cls.STATUS_CANCELLED,
+        }:
+            return None
+
         if now >= delivery_at:
             return {
                 "level": "OVERDUE",
                 "title": "ENVÍO NO CONFIRMADO",
-                "action": "CONFIRM_DELIVERED",
-                "action_label": "Confirmar entregado",
+                "action": "CONFIRM_SENT",
+                "action_label": "Confirmar envío",
             }
 
         clock_minutes = (delivery_at - now).total_seconds() / 60.0
         if clock_minutes <= cls.ALERT_CONFIRM_MINUTES:
             return {
                 "level": "URGENT",
-                "title": "ENTREGA EN 15 MINUTOS",
+                "title": "CONFIRMAR ENVÍO",
                 "action": "CONFIRM_SENT",
-                "action_label": "Confirmar enviado",
+                "action_label": "Confirmar envío",
             }
 
         operating_minutes = cls.operating_minutes_between(now, delivery_at)
         if operating_minutes <= cls.ALERT_OPERATING_MINUTES:
-            return {
-                "level": "UPCOMING",
-                "title": "ENTREGA PRÓXIMA",
-                "action": None,
-                "action_label": None,
-            }
+            if status == cls.STATUS_PENDING:
+                return {
+                    "level": "UPCOMING",
+                    "title": "PREPARAR PEDIDO",
+                    "action": "START_PREPARING",
+                    "action_label": "En preparación",
+                }
+            # Ya fue reconocido como "En preparación": no molestar hasta
+            # entrar en los 15 minutos previos a la entrega.
+            return None
+
         return None
 
     def _validate_product_name(self, name: str, *, exclude_id: int | None = None) -> str:
@@ -680,7 +703,11 @@ class WholesaleService:
         )
         alerts = []
         for order in rows:
-            kind = self.alert_kind_for_delivery(order.delivery_at, now=now)
+            kind = self.alert_kind_for_delivery(
+                order.delivery_at,
+                now=now,
+                status=order.status,
+            )
             if not kind:
                 continue
             customer = order.customer
@@ -699,15 +726,35 @@ class WholesaleService:
             })
         return alerts
 
+    def mark_preparing(self, order_id: int):
+        order = self.get_order(order_id)
+        if order.status == self.STATUS_PENDING:
+            order.status = self.STATUS_PREPARING
+            self.db.session.commit()
+            return order
+        if order.status in {self.STATUS_PREPARING, self.STATUS_READY}:
+            return order
+        raise WholesaleValidationError(
+            "Este pedido ya no puede marcarse como en preparación."
+        )
+
+    def cancel_order(self, order_id: int):
+        order = self.get_order(order_id)
+        if order.status == self.STATUS_DELIVERED:
+            raise WholesaleValidationError(
+                "Un pedido entregado no puede cancelarse."
+            )
+        if order.status == self.STATUS_CANCELLED:
+            return order
+        order.status = self.STATUS_CANCELLED
+        self.db.session.commit()
+        return order
+
     def confirm_sent(self, order_id: int, *, now: datetime | None = None):
         now = now or self.local_now()
         order = self.get_order(order_id)
         if order.status in {self.STATUS_CANCELLED, self.STATUS_DELIVERED}:
             raise WholesaleValidationError("Este pedido ya no admite confirmación de envío.")
-        if now >= order.delivery_at:
-            raise WholesaleValidationError(
-                "La hora pactada ya pasó. Confirmá la entrega desde la alerta roja."
-            )
         order.status = self.STATUS_SENT
         order.sent_at = now
         self.db.session.commit()

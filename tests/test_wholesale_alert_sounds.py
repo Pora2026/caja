@@ -27,11 +27,12 @@ class WholesaleAlertSoundTests(unittest.TestCase):
         self.assertIn("Activar sonidos", self.routes)
         self.assertIn("Probar sonido", self.routes)
 
-    def test_yellow_is_visual_and_urgent_overdue_have_sound_logic(self):
-        self.assertIn("El aviso amarillo de 8 h es solo visual", self.routes)
+    def test_preparation_is_visual_and_urgent_overdue_have_sound_logic(self):
+        self.assertIn("El aviso de preparación de 8 h es visual", self.routes)
         self.assertIn("a.level === 'URGENT'", self.routes)
         self.assertIn("a.level === 'OVERDUE'", self.routes)
         self.assertIn("OVERDUE_REPEAT_MS = 5 * 60 * 1000", self.routes)
+        self.assertNotIn("a.level === 'UPCOMING' &&", self.routes)
 
     def test_audio_unlock_is_retried_after_user_interaction(self):
         self.assertIn("window.AudioContext || window.webkitAudioContext", self.routes)

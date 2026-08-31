@@ -452,7 +452,7 @@ def register_wholesale_routes(
     const preview = el('button','pora-wh-sound-preview','▶ Probar sonido');
     preview.type = 'button';
     panel.appendChild(preview);
-    panel.appendChild(el('div','pora-wh-sound-note','El aviso amarillo de 8 h es solo visual. El de 15 min suena una vez. Si el envío vence sin confirmación, el aviso rojo vuelve a sonar cada 5 min hasta confirmarlo.'));
+    panel.appendChild(el('div','pora-wh-sound-note','El aviso de preparación de 8 h es visual. Al marcar En preparación se silencia hasta 15 min antes. El aviso de envío suena y, si vence sin confirmación, vuelve a sonar cada 5 min.'));
 
     toggle.addEventListener('click',()=>{
       ensureAudioContext();
@@ -552,9 +552,17 @@ def register_wholesale_routes(
   }
 
   async function postAction(orderId, action, button){
-    const endpoint = action === 'CONFIRM_SENT'
-      ? `/mayoristas/api/pedidos/${orderId}/confirmar-enviado`
-      : `/mayoristas/api/pedidos/${orderId}/confirmar-entregado`;
+    let endpoint;
+
+    if(action === 'START_PREPARING'){
+      endpoint = `/mayoristas/api/pedidos/${orderId}/en-preparacion`;
+    }else if(action === 'CONFIRM_SENT'){
+      endpoint = `/mayoristas/api/pedidos/${orderId}/confirmar-enviado`;
+    }else if(action === 'CONFIRM_DELIVERED'){
+      endpoint = `/mayoristas/api/pedidos/${orderId}/confirmar-entregado`;
+    }else{
+      throw new Error(`Acción mayorista desconocida: ${action}`);
+    }
     if(button) button.disabled = true;
     try{
       const response = await fetch(endpoint, {method:'POST', credentials:'same-origin', headers:{'Accept':'application/json'}});
@@ -564,6 +572,25 @@ def register_wholesale_routes(
       }
     }catch(err){
       window.alert('No se pudo conectar con PORÁ para registrar la confirmación.');
+    }
+    await refreshAlerts();
+  }
+
+  async function cancelOrder(orderId, button){
+    if(!window.confirm('¿Cancelar este pedido? Esta acción detendrá sus alertas.')) return;
+    if(button) button.disabled = true;
+    try{
+      const response = await fetch(`/mayoristas/api/pedidos/${orderId}/cancelar`, {
+        method:'POST',
+        credentials:'same-origin',
+        headers:{'Accept':'application/json'}
+      });
+      const data = await response.json().catch(()=>({}));
+      if(!response.ok){
+        window.alert(data.error || 'No se pudo cancelar el pedido.');
+      }
+    }catch(err){
+      window.alert('No se pudo conectar con PORÁ para cancelar el pedido.');
     }
     await refreshAlerts();
   }
@@ -593,6 +620,15 @@ def register_wholesale_routes(
         actionBtn.addEventListener('click',()=>postAction(a.order_id,a.action,actionBtn));
         actions.appendChild(actionBtn);
       }
+      const modify = el('a','pora-wh-alert-btn','Modificar pedido');
+      modify.href = `/mayoristas/pedidos/${a.order_id}/editar`;
+      actions.appendChild(modify);
+
+      const cancel = el('button','pora-wh-alert-btn','Cancelar pedido');
+      cancel.type = 'button';
+      cancel.addEventListener('click',()=>cancelOrder(a.order_id,cancel));
+      actions.appendChild(cancel);
+
       const view = el('a','pora-wh-alert-btn','Ver pedido');
       view.href = `/mayoristas/pedidos/${a.order_id}`;
       actions.appendChild(view);
@@ -719,6 +755,26 @@ def register_wholesale_routes(
         response = jsonify({"ok": True, "alerts": alerts})
         response.headers["Cache-Control"] = "no-store"
         return response
+
+    @app.route("/mayoristas/api/pedidos/<int:order_id>/en-preparacion", methods=["POST"])
+    def wholesale_mark_preparing_api(order_id):
+        if not alert_authenticated_user():
+            return alert_auth_error()
+        try:
+            order = wholesale_service.mark_preparing(order_id)
+            return jsonify({"ok": True, "order_id": order.id, "status": order.status})
+        except WholesaleValidationError as exc:
+            return jsonify({"ok": False, "error": str(exc)}), 400
+
+    @app.route("/mayoristas/api/pedidos/<int:order_id>/cancelar", methods=["POST"])
+    def wholesale_cancel_order_api(order_id):
+        if not alert_authenticated_user():
+            return alert_auth_error()
+        try:
+            order = wholesale_service.cancel_order(order_id)
+            return jsonify({"ok": True, "order_id": order.id, "status": order.status})
+        except WholesaleValidationError as exc:
+            return jsonify({"ok": False, "error": str(exc)}), 400
 
     @app.route("/mayoristas/api/pedidos/<int:order_id>/confirmar-enviado", methods=["POST"])
     def wholesale_confirm_sent_api(order_id):
