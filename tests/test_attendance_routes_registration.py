@@ -223,7 +223,7 @@ class AttendanceRoutesRegistrationTests(unittest.TestCase):
         self.assertIn("generic_schedule_note", content)
         self.assertIn("not specific_incident", content)
         self.assertIn("not has_novelty", content)
-        self.assertIn("Horario distinto - agregar nota", content)
+        self.assertIn("Diferencia de horas - justificar", content)
 
     def test_corrido_compensation_is_visibly_labeled(self):
         content = (PROJECT_ROOT / "routes/attendance_routes.py").read_text(

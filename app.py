@@ -198,7 +198,8 @@ GROUP_B = {
 }
 
 # Limites mensuales (pagos)
-RP_LIMIT_MIN_PER_MONTH = 120                 # 2hs por mes (minutos)
+RP_LIMIT_MIN_PER_EVENT = 120  # maximo 2 horas por evento
+RP_LIMIT_MIN_PER_MONTH = 240                 # 2hs por mes (minutos)
 SICK_LIMIT_MIN_PER_MONTH = 2 * JORNADA_MIN   # 2 dias por mes (minutos)
 
 NOVELTY_ITEMS = [
@@ -1010,6 +1011,7 @@ attendance_service = AttendanceCoreService(
     jornada_min=JORNADA_MIN,
     saturday_min=SATURDAY_MIN,
     rp_limit_min_per_month=RP_LIMIT_MIN_PER_MONTH,
+    rp_limit_min_per_event=RP_LIMIT_MIN_PER_EVENT,
     sick_limit_min_per_month=SICK_LIMIT_MIN_PER_MONTH,
     max_consumos=MAX_CONSUMOS,
     novelty_items=NOVELTY_ITEMS,

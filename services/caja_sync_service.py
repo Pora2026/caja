@@ -124,6 +124,8 @@ class CajaPoraSyncService:
             + int(morning.sales_rappi or 0)
             + int(afternoon.sales_pya or 0)
             + int(afternoon.sales_rappi or 0),
+            "daily_bna": int(getattr(morning, "sales_bna", 0) or 0)
+            + int(getattr(afternoon, "sales_bna", 0) or 0),
             "daily_mercadopago": int(morning.sales_mp or 0)
             + int(afternoon.sales_mp or 0),
             "daily_cash_withdrawn": int(morning.sales_cash or 0)

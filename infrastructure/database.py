@@ -38,6 +38,8 @@ def ensure_columns_shift(app: Flask) -> None:
                 conn.exec_driver_sql("ALTER TABLE shift ADD COLUMN sales_pya INTEGER DEFAULT 0")
             if "sales_rappi" not in columns:
                 conn.exec_driver_sql("ALTER TABLE shift ADD COLUMN sales_rappi INTEGER DEFAULT 0")
+            if "sales_bna" not in columns:
+                conn.exec_driver_sql("ALTER TABLE shift ADD COLUMN sales_bna INTEGER DEFAULT 0")
             if "sales_apps" not in columns:
                 conn.exec_driver_sql("ALTER TABLE shift ADD COLUMN sales_apps INTEGER DEFAULT 0")
             if "delivery_data_json" not in columns:
@@ -53,6 +55,7 @@ def ensure_columns_shift(app: Flask) -> None:
     with db.engine.begin() as conn:
         conn.exec_driver_sql("ALTER TABLE shift ADD COLUMN IF NOT EXISTS sales_pya INTEGER DEFAULT 0;")
         conn.exec_driver_sql("ALTER TABLE shift ADD COLUMN IF NOT EXISTS sales_rappi INTEGER DEFAULT 0;")
+        conn.exec_driver_sql("ALTER TABLE shift ADD COLUMN IF NOT EXISTS sales_bna INTEGER DEFAULT 0;")
         conn.exec_driver_sql("ALTER TABLE shift ADD COLUMN IF NOT EXISTS sales_apps INTEGER DEFAULT 0;")
         conn.exec_driver_sql("ALTER TABLE shift ADD COLUMN IF NOT EXISTS delivery_data_json TEXT;")
         conn.exec_driver_sql("ALTER TABLE shift ADD COLUMN IF NOT EXISTS hour_shift VARCHAR(10);")

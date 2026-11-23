@@ -310,6 +310,7 @@ def register_caja_routes(
         <th>Ventas<br>Mercado Pago</th>
         <th>Ventas<br>Pedidos Ya</th>
         <th>Ventas<br>Rappi</th>
+        <th>Ventas<br>BNA</th>
         <th>Egresos</th>
         <th>Ventas<br>totales</th>
         <th class="net-soft">Ventas<br>netas</th>
@@ -331,6 +332,7 @@ def register_caja_routes(
           <td>{{ row.sales_mp|money }}</td>
           <td>{{ row.sales_pya|money }}</td>
           <td>{{ row.sales_rappi|money }}</td>
+          <td>{{ row.sales_bna|money }}</td>
           <td>{{ row.expenses|money }}</td>
           <td>{{ row.ventas_bruto|money }}</td>
           <td class="net-soft"><b>{{ row.ventas_neto|money }}</b></td>
@@ -488,6 +490,10 @@ def register_caja_routes(
         <div>
           Ventas Rappi:<br>
           <input type="number" name="sales_rappi" min="0" value="{{s.sales_rappi}}" {{'disabled' if s.status=='CLOSED' else ''}} id="rappi_input">
+        </div>
+        <div>
+          Ventas BNA:<br>
+          <input type="number" name="sales_bna" min="0" value="{{s.sales_bna or 0}}" {{'disabled' if s.status=='CLOSED' else ''}} id="bna_input">
         </div>
       </div>
     </div>
@@ -660,6 +666,7 @@ def register_caja_routes(
         <input type="hidden" name="sales_mp" id="h_sales_mp">
         <input type="hidden" name="sales_pya" id="h_sales_pya">
         <input type="hidden" name="sales_rappi" id="h_sales_rappi">
+        <input type="hidden" name="sales_bna" id="h_sales_bna">
         <button class="btn" style="margin-top:10px;">Guardar registro</button>
       </form>
 
@@ -685,6 +692,7 @@ def register_caja_routes(
         const mpEl = document.getElementById("mp_input");
         const pyaEl = document.getElementById("pya_input");
         const rappiEl = document.getElementById("rappi_input");
+        const bnaEl = document.getElementById("bna_input");
 
         const efBrutoLbl = document.getElementById("ef_bruto_lbl");
         const efNetoLbl = document.getElementById("ef_neto_lbl");
@@ -707,7 +715,8 @@ def register_caja_routes(
             caja_final: toInt(cajaFinalEl.value),
             mp: toInt(mpEl.value),
             pya: toInt(pyaEl.value),
-            rappi: toInt(rappiEl.value)
+            rappi: toInt(rappiEl.value),
+            bna: toInt(bnaEl.value)
           };
           try{
             localStorage.setItem("caja_draft_"+sid, JSON.stringify(payload));
@@ -965,6 +974,7 @@ def register_caja_routes(
               if(mpEl.value === "" || mpEl.value === "0") mpEl.value = p.mp ?? mpEl.value;
               if(pyaEl.value === "" || pyaEl.value === "0") pyaEl.value = p.pya ?? pyaEl.value;
               if(rappiEl.value === "" || rappiEl.value === "0") rappiEl.value = p.rappi ?? rappiEl.value;
+              if(bnaEl.value === "" || bnaEl.value === "0") bnaEl.value = p.bna ?? bnaEl.value;
             }
           }catch(e){}
         }
@@ -975,11 +985,12 @@ def register_caja_routes(
           const mp = toInt(mpEl.value);
           const pya = toInt(pyaEl.value);
           const rappi = toInt(rappiEl.value);
+          const bna = toInt(bnaEl.value);
 
           const efectivoBruto = retirado + cajaFinal;
           const efectivoNeto = retirado - {{ s.opening_cash|int }};
 
-          const ingresoBruto = (efectivoBruto + mp + pya + rappi) + egresosTotal;
+          const ingresoBruto = (efectivoBruto + mp + pya + rappi + bna) + egresosTotal;
           const ingresoNeto = ingresoBruto - egresosTotal; // pedido: neto = bruto - egresos
 
           efBrutoLbl.textContent = fmtMoney(efectivoBruto);
@@ -989,7 +1000,7 @@ def register_caja_routes(
           efDispLbl.textContent = fmtMoney(retirado);
         }
 
-        [retiradoEl, cajaFinalEl, mpEl, pyaEl, rappiEl].forEach(el => {
+        [retiradoEl, cajaFinalEl, mpEl, pyaEl, rappiEl, bnaEl].forEach(el => {
           el.addEventListener("input", () => { saveDraft(); recalc(); });
         });
 
@@ -1007,6 +1018,7 @@ def register_caja_routes(
           document.getElementById("h_sales_mp").value = toInt(mpEl.value);
           document.getElementById("h_sales_pya").value = toInt(pyaEl.value);
           document.getElementById("h_sales_rappi").value = toInt(rappiEl.value);
+          document.getElementById("h_sales_bna").value = toInt(bnaEl.value);
           // no borramos draft: por si vuelve atras
         });
       </script>
@@ -1070,6 +1082,7 @@ def register_caja_routes(
           <div>Ventas Mercado Pago<br><input type="number" name="sales_mp" min="0" value="{{s.sales_mp}}" style="width:100%;"></div>
           <div>Ventas Pedidos Ya<br><input type="number" name="sales_pya" min="0" value="{{s.sales_pya}}" style="width:100%;"></div>
           <div>Ventas Rappi<br><input type="number" name="sales_rappi" min="0" value="{{s.sales_rappi}}" style="width:100%;"></div>
+          <div>Ventas BNA<br><input type="number" name="sales_bna" min="0" value="{{s.sales_bna or 0}}" style="width:100%;"></div>
         </div>
       </div>
 
@@ -1441,6 +1454,7 @@ def register_caja_routes(
         s.sales_mp = to_int(request.form.get("sales_mp"))
         s.sales_pya = to_int(request.form.get("sales_pya"))
         s.sales_rappi = to_int(request.form.get("sales_rappi"))
+        s.sales_bna = to_int(request.form.get("sales_bna"))
 
         db.session.commit()
         backup_caja_local_y_drive()
@@ -1495,6 +1509,7 @@ def register_caja_routes(
         s.sales_mp = to_int(request.form.get("sales_mp"))
         s.sales_pya = to_int(request.form.get("sales_pya"))
         s.sales_rappi = to_int(request.form.get("sales_rappi"))
+        s.sales_bna = to_int(request.form.get("sales_bna"))
 
         # Cierre (sin estado OK/NO OK por ahora)
         ending_calc = calc_ending_calc(int(caja_final), int(retirado))
@@ -1563,6 +1578,7 @@ def register_caja_routes(
             s.sales_mp = to_int(request.form.get("sales_mp"))
             s.sales_pya = to_int(request.form.get("sales_pya"))
             s.sales_rappi = to_int(request.form.get("sales_rappi"))
+            s.sales_bna = to_int(request.form.get("sales_bna"))
 
             for e in expenses:
                 if request.form.get(f"del_{e.id}") == "on":
@@ -1663,14 +1679,14 @@ def register_caja_routes(
 
         ws.append([
             "Fecha","Turno","Responsable",
-            "Caja Inicial","Efectivo bruto","Ventas Mercado Pago","Ventas Pedidos Ya","Ventas Rappi",
+            "Caja Inicial","Efectivo bruto","Ventas Mercado Pago","Ventas Pedidos Ya","Ventas Rappi","Ventas BNA",
             "Egresos","Ventas Totales","Ventas Netas","Retirado","Caja Final (Real)","Diferencia"
         ])
 
         for r in data:
             ws.append([
                 r["day"], r["turn_name"], r["responsible"],
-                r["opening_cash"], r["sales_cash"], r["sales_mp"], r["sales_pya"], r["sales_rappi"],
+                r["opening_cash"], r["sales_cash"], r["sales_mp"], r["sales_pya"], r["sales_rappi"], r["sales_bna"],
                 r["expenses"], r["ventas_bruto"], r["ventas_neto"],
                 r["withdrawn"], r["ending_real"], r["difference"]
             ])
@@ -1722,6 +1738,7 @@ def register_caja_routes(
                 "sales_mp": int(s.sales_mp or 0),
                 "sales_pya": int(getattr(s, "sales_pya", 0) or 0),
                 "sales_rappi": int(getattr(s, "sales_rappi", 0) or 0),
+                "sales_bna": int(getattr(s, "sales_bna", 0) or 0),
                 "delivery_data_json": s.delivery_data_json,
                 "hour_shift": s.hour_shift,
                 "hour_in": s.hour_in,
@@ -1921,6 +1938,7 @@ def register_caja_routes(
                         sales_mp = int(r[idxs["sales_mp"]] or 0)
                         sales_pya = int(r[idxs["sales_pya"]] or 0)
                         sales_rappi = int(r[idxs["sales_rappi"]] or 0)
+                        sales_bna = int(r[idxs["sales_bna"]] or 0) if "sales_bna" in idxs else 0
 
                         existing = Shift.query.filter_by(day=dd, turn=tt).first()
                         if existing:
@@ -1938,7 +1956,7 @@ def register_caja_routes(
                             day=dd, turn=tt, responsible=responsible,
                             opening_cash=opening_cash,
                             sales_cash=sales_cash, sales_mp=sales_mp,
-                            sales_pya=sales_pya, sales_rappi=sales_rappi,
+                            sales_pya=sales_pya, sales_rappi=sales_rappi, sales_bna=sales_bna,
                             delivery_data_json=None,
                             hour_shift=None,
                             hour_in=None,
@@ -2083,6 +2101,7 @@ def register_caja_routes(
                         sales_mp = int(s.get("sales_mp") or 0)
                         sales_pya = int(s.get("sales_pya") or 0)
                         sales_rappi = int(s.get("sales_rappi") or 0)
+                        sales_bna = int(s.get("sales_bna") or 0)
 
                         existing = Shift.query.filter_by(day=day_obj, turn=tt).first()
                         if existing:
@@ -2113,6 +2132,7 @@ def register_caja_routes(
                             sales_mp=sales_mp,
                             sales_pya=sales_pya,
                             sales_rappi=sales_rappi,
+                            sales_bna=sales_bna,
                             delivery_data_json=s.get("delivery_data_json"),
                             hour_shift=s.get("hour_shift"),
                             hour_in=s.get("hour_in"),

@@ -17,6 +17,7 @@ class Shift(db.Model):
     sales_mp = db.Column(db.Integer, default=0)
     sales_pya = db.Column(db.Integer, default=0)
     sales_rappi = db.Column(db.Integer, default=0)
+    sales_bna = db.Column(db.Integer, default=0)
     sales_apps = db.Column(db.Integer, default=0)  # legacy
 
     # Borrador persistente de la calculadora de delivery.

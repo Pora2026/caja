@@ -27,6 +27,7 @@ class AttendanceCoreService:
         novelty_items,
         User=None,
         WeeklySchedule=None,
+        rp_limit_min_per_event=120,
     ):
         self.db = db
         self.Attendance = Attendance
@@ -40,6 +41,7 @@ class AttendanceCoreService:
         self.JORNADA_MIN = jornada_min
         self.SATURDAY_MIN = saturday_min
         self.RP_LIMIT_MIN_PER_MONTH = rp_limit_min_per_month
+        self.RP_LIMIT_MIN_PER_EVENT = rp_limit_min_per_event
         self.SICK_LIMIT_MIN_PER_MONTH = sick_limit_min_per_month
         self.MAX_CONSUMOS = max_consumos
         self.NOVELTY_ITEMS = novelty_items
@@ -960,6 +962,70 @@ class AttendanceCoreService:
         ).all()
         return sum(int(a.novelty_minutes or 0) for a in q)
 
+    def novelty_balance(self, emp: str, d: date, novelty_name: str, *, exclude_attendance_id=None) -> dict:
+        start, end = self.month_range(d)
+        q = self.Attendance.query.filter(
+            self.Attendance.employee == emp,
+            self.Attendance.day >= start,
+            self.Attendance.day <= end,
+            self.Attendance.novelty == novelty_name,
+        )
+        if exclude_attendance_id:
+            q = q.filter(self.Attendance.id != int(exclude_attendance_id))
+        used = sum(int(row.novelty_minutes or 0) for row in q.all())
+        if novelty_name == "Razones particulares":
+            limit = int(self.RP_LIMIT_MIN_PER_MONTH)
+        elif novelty_name == "Enfermedad":
+            limit = int(self.SICK_LIMIT_MIN_PER_MONTH)
+        else:
+            limit = 0
+        return {
+            "used_min": max(0, used),
+            "limit_min": max(0, limit),
+            "remaining_min": max(0, limit - used),
+        }
+
+    def validate_novelty_minutes(self, emp: str, d: date, novelty_name: str, requested_minutes: int, *, attendance_id=None) -> int:
+        requested = max(0, int(requested_minutes or 0))
+
+        if novelty_name == "Razones particulares":
+            if requested <= 0:
+                raise ValueError("Ingrese los minutos de Razones particulares.")
+
+            balance = self.novelty_balance(
+                emp, d, novelty_name, exclude_attendance_id=attendance_id
+            )
+            allowed_now = min(
+                int(self.RP_LIMIT_MIN_PER_EVENT),
+                int(balance["remaining_min"]),
+            )
+            if requested > allowed_now:
+                excess = requested - allowed_now
+                raise ValueError(
+                    "No se puede guardar esa Razón Particular. "
+                    f"Podés cargar como RP hasta {self.fmt_minutes(allowed_now)}. "
+                    f"Excedente: {self.fmt_minutes(excess)}. "
+                    "Cargá ese excedente manualmente como Tardanza o Retiro anticipado en Asistencia. "
+                    f"Cupo mensual restante: {self.fmt_minutes(balance['remaining_min'])} "
+                    f"de {self.fmt_minutes(balance['limit_min'])}; "
+                    f"máximo por evento: {self.fmt_minutes(self.RP_LIMIT_MIN_PER_EVENT)}."
+                )
+
+        elif novelty_name == "Enfermedad":
+            if requested <= 0:
+                raise ValueError("Ingrese las horas de enfermedad.")
+            balance = self.novelty_balance(
+                emp, d, novelty_name, exclude_attendance_id=attendance_id
+            )
+            if requested > balance["remaining_min"]:
+                raise ValueError(
+                    "No se puede guardar Enfermedad. "
+                    f"Cupo mensual disponible: {self.fmt_minutes(balance['remaining_min'])} "
+                    f"de {self.fmt_minutes(balance['limit_min'])}."
+                )
+
+        return requested
+
     def compute_work_minutes_and_flags(self, a) -> dict:
         emp = a.employee
         d = a.day
@@ -1038,20 +1104,26 @@ class AttendanceCoreService:
             req = int(a.novelty_minutes or 0)
             used_excluding_today = max(0, self.monthly_used_minutes(emp, d, 'Razones particulares') - req)
             remaining = max(0, self.RP_LIMIT_MIN_PER_MONTH - used_excluding_today)
+            paid_eligible = min(req, remaining)
+            missing_to_plan = max(0, jornada_min - payable)
+            paid_credit = min(paid_eligible, missing_to_plan)
+            payable = min(jornada_min, payable + paid_credit)
             unpaid = max(0, req - remaining)
             rp_unpaid = unpaid
             if unpaid > 0:
                 warnings.append(f'! Excede RP: {unpaid} min NO pagos')
-            payable = max(0, payable - unpaid)
         if a.novelty == 'Enfermedad':
             req = int(a.novelty_minutes or 0)
             used_excluding_today = max(0, self.monthly_used_minutes(emp, d, 'Enfermedad') - req)
             remaining = max(0, self.SICK_LIMIT_MIN_PER_MONTH - used_excluding_today)
+            paid_eligible = min(req, remaining)
+            missing_to_plan = max(0, jornada_min - payable)
+            paid_credit = min(paid_eligible, missing_to_plan)
+            payable = min(jornada_min, payable + paid_credit)
             unpaid = max(0, req - remaining)
             sick_unpaid = unpaid
             if unpaid > 0:
                 warnings.append(f'! Excede Enfermedad: {unpaid} min NO pagos')
-            payable = max(0, payable - unpaid)
         if a.novelty == 'Curso':
             warnings.append('Curso')
         if a.novelty == 'Tardanza' and tardy_min > 0:
@@ -1099,20 +1171,26 @@ class AttendanceCoreService:
             req = int(a.novelty_minutes or 0)
             used_excluding_today = max(0, self.monthly_used_minutes(emp, d, 'Razones particulares') - req)
             remaining = max(0, self.RP_LIMIT_MIN_PER_MONTH - used_excluding_today)
+            paid_eligible = min(req, remaining)
+            missing_to_plan = max(0, jornada_min - payable)
+            paid_credit = min(paid_eligible, missing_to_plan)
+            payable = min(jornada_min, payable + paid_credit)
             unpaid = max(0, req - remaining)
             rp_unpaid = unpaid
             if unpaid > 0:
                 warnings.append(f'! Excede RP: {unpaid} min NO pagos')
-            payable = max(0, payable - unpaid)
         if a.novelty == 'Enfermedad':
             req = int(a.novelty_minutes or 0)
             used_excluding_today = max(0, self.monthly_used_minutes(emp, d, 'Enfermedad') - req)
             remaining = max(0, self.SICK_LIMIT_MIN_PER_MONTH - used_excluding_today)
+            paid_eligible = min(req, remaining)
+            missing_to_plan = max(0, jornada_min - payable)
+            paid_credit = min(paid_eligible, missing_to_plan)
+            payable = min(jornada_min, payable + paid_credit)
             unpaid = max(0, req - remaining)
             sick_unpaid = unpaid
             if unpaid > 0:
                 warnings.append(f'! Excede Enfermedad: {unpaid} min NO pagos')
-            payable = max(0, payable - unpaid)
         if a.novelty == 'Curso':
             warnings.append('Curso')
         if a.novelty == 'Tardanza' and tardy_min > 0:
@@ -1200,12 +1278,25 @@ class AttendanceCoreService:
             q = q.filter(self.Attendance.employee == employee)
         q = q.order_by(self.Attendance.day.desc(), self.Attendance.employee.asc())
         rows = []
+        # Los AUTO de colaboradores dados de baja son proyecciones de la
+        # planificación, no asistencias confirmadas. No deben reaparecer
+        # como jornadas trabajadas en el resumen operativo.
+        active_names = {name.casefold() for name in self.active_employee_names()}
         for a in q.all():
+            if (
+                (a.employee or '').strip().casefold() not in active_names
+                and (getattr(a, 'mode', None) or 'AUTO').upper() == 'AUTO'
+                and not self.attendance_has_stored_payload(a)
+            ):
+                continue
             if (
                 (getattr(a, 'mode', None) or 'AUTO').upper() == 'AUTO'
                 and not self.attendance_has_stored_payload(a)
             ):
-                continue
+                # AUTO puede representar una jornada planificada sin consumos.
+                # Mostrarla sólo si tiene horas pagables calculadas.
+                if self.compute_work_minutes_and_flags(a)['payable_min'] <= 0:
+                    continue
 
             vac = self.is_vacation(a.employee, a.day) or (a.novelty == 'Vacaciones')
             novelty_display = 'Vacaciones' if vac else (a.novelty or '')
@@ -1219,5 +1310,7 @@ class AttendanceCoreService:
             ao = a.afternoon_out or exp['afternoon_out']
             calc = self.compute_work_minutes_and_flags(a)
             cons_total, cons_items = self.consumptions_summary_for_attendance(a.id)
-            rows.append({'day': a.day.isoformat(), 'employee': a.employee, 'group': g, 'morning': f'{mi}-{mo}'.strip('-'), 'afternoon': f'{ai}-{ao}'.strip('-'), 'payable': self.fmt_minutes(calc['payable_min']), 'novelty': novelty_display, 'notes': a.notes or '', 'cons_total': cons_total, 'cons_items': cons_items})
+            layout = self.turn_layout(exp)
+            modalidad = 'Cortado' if layout == 'CORTADO' else ('Corrido' if layout in ('CORRIDO', 'MANANA', 'TARDE') else '—')
+            rows.append({'day': a.day.isoformat(), 'employee': a.employee, 'group': g, 'layout': modalidad, 'morning': f'{mi}-{mo}'.strip('-'), 'afternoon': f'{ai}-{ao}'.strip('-'), 'payable': self.fmt_minutes(calc['payable_min']), 'novelty': novelty_display, 'notes': a.notes or '', 'cons_total': cons_total, 'cons_items': cons_items})
         return rows

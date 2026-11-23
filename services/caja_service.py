@@ -53,6 +53,7 @@ def calc_ingreso_bruto(s, egresos: int, shift_close_model, cash_final: Optional[
         + int(getattr(s, "sales_mp", 0) or 0)
         + int(getattr(s, "sales_pya", 0) or 0)
         + int(getattr(s, "sales_rappi", 0) or 0)
+        + int(getattr(s, "sales_bna", 0) or 0)
         + int(egresos or 0)
     )
 

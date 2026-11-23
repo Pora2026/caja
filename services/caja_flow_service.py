@@ -43,6 +43,7 @@ def is_placeholder_shift(s, CashExpense, ShiftClose) -> bool:
         int(s.sales_mp or 0),
         int(s.sales_pya or 0),
         int(s.sales_rappi or 0),
+        int(getattr(s, "sales_bna", 0) or 0),
         int(getattr(s, "sales_apps", 0) or 0),
     ]
     if any(v != 0 for v in nums):
@@ -124,6 +125,7 @@ def get_caja_summary(
             "sales_mp": int(s.sales_mp or 0),
             "sales_pya": int(getattr(s, "sales_pya", 0) or 0),
             "sales_rappi": int(getattr(s, "sales_rappi", 0) or 0),
+            "sales_bna": int(getattr(s, "sales_bna", 0) or 0),
             "ventas_bruto": int(bruto),
             "ventas_neto": int(neto),
             "expenses": int(exp),

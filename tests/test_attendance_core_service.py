@@ -510,7 +510,7 @@ class AttendanceCoreServiceTests(unittest.TestCase):
         )
 
         self.assertEqual(result["rp_unpaid_min"], 60)
-        self.assertEqual(result["payable_min"], 490)
+        self.assertEqual(result["payable_min"], 550)
         self.assertEqual(
             result["warnings"],
             [

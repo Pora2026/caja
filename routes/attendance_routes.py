@@ -208,7 +208,7 @@ WEEKLY_SCHEDULE_HTML = """
         </td>
         <td>
           <select class="layout" name="u{{emp.id}}_weekday_layout"
-                  data-key="u{{emp.id}}" onchange="toggleWeekday(this); updateWeekdayPlan('{{emp.id}}');">
+                  data-key="u{{emp.id}}" onchange="toggleWeekday(this, true); updateWeekdayPlan('{{emp.id}}');">
             <option value="CORTADO" {% if emp.weekday.layout=='CORTADO' %}selected{% endif %}>Cortado</option>
             <option value="CORRIDO" {% if emp.weekday.layout=='CORRIDO' %}selected{% endif %}>Corrido</option>
           </select>
@@ -305,10 +305,14 @@ function updateWeekdayPlan(id){
   hint.style.display = compensated ? "block" : "none";
 }
 
-function toggleWeekday(select){
+function toggleWeekday(select, userChanged = false){
   const key = select.dataset.key;
   const id = key.replace(/^u/, "");
   const isCorrido = select.value === "CORRIDO";
+  if (userChanged && isCorrido) {
+    document.getElementById("weekday-mi-" + id).value = "07:25";
+    document.getElementById("weekday-mo-" + id).value = "17:05";
+  }
   document.querySelectorAll(".weekday-second-" + key).forEach(el => {
     el.disabled = isCorrido;
     if (isCorrido) el.value = "";
@@ -388,6 +392,13 @@ ASISTENCIA_HTML = """
     <h2 style="margin:0;">Asistencia</h2>
     <div class="muted"><a href="{{ url_for('home') }}"><- Volver al menu</a></div>
   </div>
+  {% if monday_reminder %}
+  <div class="box" id="weekly-reminder" style="margin:12px 0;border-color:#e6b45b;background:#fff4d6;">
+    <b>{{ 'Validar horarios semanales' if weekly_loaded else 'Cargar horarios semanales' }}</b>
+    <a class="btn" href="{{ url_for('attendance_weekly_schedule', week=current_week) }}" style="margin-left:12px;">{{ 'Validar horarios' if weekly_loaded else 'Cargar horarios' }}</a>
+    <button class="btn" type="button" style="margin-left:8px;" onclick="document.getElementById('weekly-reminder').remove();">Cerrar</button>
+  </div>
+  {% endif %}
   <div class="main-actions">
     <a class="btn" href="{{ url_for('attendance_weekly_schedule', week=d) }}">Horarios semanales</a>
     <a class="btn" href="{{ url_for('att_config') }}">Configuracion</a>
@@ -500,7 +511,7 @@ ASISTENCIA_HTML = """
           <b>{{r.worked_time}}</b>
           {% if r.compensated %}<div class="muted">compensado</div>{% endif %}
           {% if r.holiday_double %}<div class="holiday-double">paga x2</div>{% endif %}
-          {% if r.generic_schedule_note %}<div class="day-warning">Horario distinto - agregar nota</div>{% endif %}
+          {% if r.generic_schedule_note %}<div class="day-warning">Diferencia de horas - justificar</div>{% endif %}
         </td>
         <td rowspan="2" class="detail-cell">
           <a class="btn" href="{{ url_for('attendance_detail', d=d, employee=r.employee) }}">Ver</a>
@@ -556,7 +567,7 @@ ASISTENCIA_HTML = """
           <b>{{r.worked_time}}</b>
           {% if r.compensated %}<div class="muted">compensado</div>{% endif %}
           {% if r.holiday_double %}<div class="holiday-double">paga x2</div>{% endif %}
-          {% if r.generic_schedule_note %}<div class="day-warning">Horario distinto - agregar nota</div>{% endif %}
+          {% if r.generic_schedule_note %}<div class="day-warning">Diferencia de horas - justificar</div>{% endif %}
         </td>
         <td class="detail-cell">
           <a class="btn" href="{{ url_for('attendance_detail', d=d, employee=r.employee) }}">Ver</a>
@@ -602,12 +613,12 @@ ASISTENCIA_HTML = """
 
 <table>
   <tr>
-    <th>Fecha</th><th>Empleado</th><th>Grupo</th><th>Manana</th><th>Tarde</th>
+    <th>Fecha</th><th>Empleado</th><th>Modalidad</th><th>Manana</th><th>Tarde</th>
     <th>Horas pagas</th><th>Novedad</th><th>Notas</th><th>Consumos</th>
   </tr>
   {% for r in summary %}
   <tr>
-    <td>{{r.day}}</td><td>{{r.employee}}</td><td>{{r.group}}</td>
+    <td>{{r.day}}</td><td>{{r.employee}}</td><td>{{r.layout}}</td>
     <td>{{r.morning}}</td><td>{{r.afternoon}}</td><td><b>{{r.payable}}</b></td>
     <td>{{r.novelty}}</td><td>{{r.notes}}</td>
     <td><b>{{r.cons_total|money}}</b>{% if r.cons_items %}<div class="muted">{{r.cons_items}}</div>{% endif %}</td>
@@ -687,6 +698,11 @@ ATTENDANCE_DETAIL_HTML = """
           <label class="muted" id="novelty-label">Detalle</label>
           <input type="text" name="novelty_value" id="novelty-value" value="{{novelty_value}}">
         </div>
+      </div>
+
+      <div class="muted" style="margin-top:10px;line-height:1.45;">
+        <b>Razones particulares:</b> usadas {{rp_balance.used_label}} · disponibles {{rp_balance.remaining_label}} · cupo {{rp_balance.limit_label}} · máximo 02:00 por evento.<br>
+        <b>Enfermedad:</b> usadas {{sick_balance.used_label}} · disponibles {{sick_balance.remaining_label}} · cupo {{sick_balance.limit_label}}.
       </div>
 
       <div class="field" style="margin-top:12px;">
@@ -1287,11 +1303,16 @@ def register_attendance_routes(
 
                     novx = (request.form.get(f'{key}_novx') or '').strip()
                     if nov == 'Razones particulares':
-                        m = safe_int(novx) or 0
-                        row.novelty_minutes = max(0, int(m))
+                        requested = max(0, int(safe_int(novx) or 0))
+                        row.novelty_minutes = attendance_service.validate_novelty_minutes(
+                            emp_name, day_obj, nov, requested, attendance_id=row.id
+                        )
                     elif nov == 'Enfermedad':
-                        h = safe_float(novx) or 0.0
-                        row.novelty_minutes = int(round(max(0.0, h) * 60.0))
+                        hours = max(0.0, float(safe_float(novx) or 0.0))
+                        requested = int(round(hours * 60.0))
+                        row.novelty_minutes = attendance_service.validate_novelty_minutes(
+                            emp_name, day_obj, nov, requested, attendance_id=row.id
+                        )
                     else:
                         row.novelty_minutes = 0
                     row.notes = (request.form.get(f'{key}_notes') or '').strip() or None
@@ -1459,10 +1480,14 @@ def register_attendance_routes(
                 for real, _expected in active_pairs
             )
 
+            # La alerta genérica depende del déficit/exceso de horas,
+            # no de que las marcas difieran de las horas planificadas.
+            # Los avisos específicos de tardanza/salida conservan su lógica.
             generic_schedule_note = bool(
-                (hday or '').upper().strip() != 'LABORABLE'
-                and has_real_mark
-                and schedule_differs
+                any(
+                    str(w).startswith(('! Faltan horas:', '! Horas extra:'))
+                    for w in calc['warnings']
+                )
                 and not specific_incident
                 and not has_novelty
             )
@@ -1541,8 +1566,30 @@ def register_attendance_routes(
             sum_cons += int(rr.get('cons_total') or 0)
         sum_hours_txt = attendance_service.fmt_minutes(sum_payable_min)
 
+        # Recordatorio de lunes: siempre visible al abrir Asistencia ese día.
+        # Se considera cargada la semana si cada colaborador activo tiene
+        # su patrón confirmado (lunes a viernes y sábado).
+        today = date.today()
+        monday_reminder = today.weekday() == 0
+        current_week = attendance_service.week_monday(today)
+        weekly_loaded = False
+        if monday_reminder:
+            users = attendance_service.collaborators(include_inactive=False)
+            weekly_loaded = bool(users) and all(
+                all(
+                    attendance_service.weekly_schedule_for_user_day(
+                        user.id, current_week + timedelta(days=offset)
+                    ) is not None
+                    for offset in range(6)
+                )
+                for user in users
+            )
+
         return render_template_string(
             ASISTENCIA_HTML,
+            monday_reminder=monday_reminder,
+            weekly_loaded=weekly_loaded,
+            current_week=current_week.isoformat(),
             base_css=BASE_CSS,
             d=d,
             hday=hday,
@@ -1601,10 +1648,16 @@ def register_attendance_routes(
 
                 novelty_value = (request.form.get('novelty_value') or '').strip()
                 if novelty == 'Razones particulares':
-                    row.novelty_minutes = max(0, int(safe_int(novelty_value) or 0))
+                    requested = max(0, int(safe_int(novelty_value) or 0))
+                    row.novelty_minutes = attendance_service.validate_novelty_minutes(
+                        emp_name, day_obj, novelty, requested, attendance_id=row.id
+                    )
                 elif novelty == 'Enfermedad':
                     hours = max(0.0, float(safe_float(novelty_value) or 0.0))
-                    row.novelty_minutes = int(round(hours * 60.0))
+                    requested = int(round(hours * 60.0))
+                    row.novelty_minutes = attendance_service.validate_novelty_minutes(
+                        emp_name, day_obj, novelty, requested, attendance_id=row.id
+                    )
                 else:
                     row.novelty_minutes = 0
 
@@ -1664,6 +1717,21 @@ def register_attendance_routes(
         elif row.novelty == 'Enfermedad':
             novelty_value = str((int(row.novelty_minutes or 0)) / 60.0)
 
+        rp_raw = attendance_service.novelty_balance(emp_name, day_obj, 'Razones particulares')
+        sick_raw = attendance_service.novelty_balance(emp_name, day_obj, 'Enfermedad')
+        rp_balance = {
+            **rp_raw,
+            'used_label': attendance_service.fmt_minutes(rp_raw['used_min']),
+            'remaining_label': attendance_service.fmt_minutes(rp_raw['remaining_min']),
+            'limit_label': attendance_service.fmt_minutes(rp_raw['limit_min']),
+        }
+        sick_balance = {
+            **sick_raw,
+            'used_label': attendance_service.fmt_minutes(sick_raw['used_min']),
+            'remaining_label': attendance_service.fmt_minutes(sick_raw['remaining_min']),
+            'limit_label': attendance_service.fmt_minutes(sick_raw['limit_min']),
+        }
+
         return render_template_string(
             ATTENDANCE_DETAIL_HTML,
             base_css=BASE_CSS,
@@ -1698,5 +1766,7 @@ def register_attendance_routes(
             cons_count=len(cons_rows),
             cons=cons_rows,
             maxc=MAX_CONSUMOS,
+            rp_balance=rp_balance,
+            sick_balance=sick_balance,
             err=err,
         )

@@ -39,6 +39,7 @@ def build_caja_backup_payload(
                 "sales_mp": int(s.sales_mp or 0),
                 "sales_pya": int(getattr(s, "sales_pya", 0) or 0),
                 "sales_rappi": int(getattr(s, "sales_rappi", 0) or 0),
+                "sales_bna": int(getattr(s, "sales_bna", 0) or 0),
                 "delivery_data_json": s.delivery_data_json,
                 "hour_shift": s.hour_shift,
                 "hour_in": s.hour_in,
