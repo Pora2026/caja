@@ -53,6 +53,7 @@ def register_caja_routes(
     TURNS,
     TURN_NAMES,
     CATEGORIES,
+    LEGACY_CATEGORIES=("Mantenimiento / Varios",),
     EMPLOYEES,
     ADMINS,
     DB_PATH,
@@ -1095,6 +1096,9 @@ def register_caja_routes(
               <td><input type="checkbox" name="del_{{e.id}}"></td>
               <td>
                 <select name="cat_{{e.id}}">
+                  {% if e.category not in categories %}
+                    <option value="{{e.category}}" selected>{{e.category}}</option>
+                  {% endif %}
                   {% for c in categories %}
                     <option value="{{c}}" {% if e.category==c %}selected{% endif %}>{{c}}</option>
                   {% endfor %}
@@ -1589,7 +1593,7 @@ def register_caja_routes(
                 amt = safe_int(request.form.get(f"amt_{e.id}"))
                 note = (request.form.get(f"note_{e.id}") or "").strip()
 
-                if cat not in CATEGORIES:
+                if cat not in CATEGORIES and cat not in LEGACY_CATEGORIES:
                     return redirect(url_for("edit_all", id=id, d=d))
                 if amt is None or amt < 0:
                     return redirect(url_for("edit_all", id=id, d=d))
@@ -1967,7 +1971,7 @@ def register_caja_routes(
                         db.session.flush()
 
                         for (cat, amt, note) in exp_map.get((dd, tt), []):
-                            if cat not in CATEGORIES:
+                            if cat not in CATEGORIES and cat not in LEGACY_CATEGORIES:
                                 cat = "Delivery / Cadete (efectivo)"
                             if cat.startswith("Otros") and not note:
                                 note = "import"
@@ -2145,12 +2149,12 @@ def register_caja_routes(
 
                         # egresos
                         for e in exp_map.get((dd, tt), []):
-                            cat = (e.get("category") or "").strip() or "Mantenimiento / Varios"
+                            cat = (e.get("category") or "").strip() or "Varios"
                             amt = int(e.get("amount") or 0)
                             note = (e.get("note") or None)
 
-                            if cat not in CATEGORIES:
-                                cat = "Mantenimiento / Varios"
+                            if cat not in CATEGORIES and cat not in LEGACY_CATEGORIES:
+                                cat = "Varios"
                             if cat.startswith("Otros") and not note:
                                 note = "import json"
 

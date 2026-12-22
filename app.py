@@ -48,6 +48,7 @@ from routes.core_routes import (
 from routes.mobile_routes import register_mobile_routes
 from routes.attendance_routes import register_attendance_routes
 from routes.attendance_io_routes import register_attendance_io_routes
+from routes.attendance_quick_routes import register_attendance_quick_routes
 from routes.caja_routes import register_caja_routes
 from routes.wholesale_routes import register_wholesale_routes
 from extensions import db
@@ -58,6 +59,7 @@ from models import (
     ShiftClose,
     Attendance,
     AttendanceConsumption,
+    AttendanceMark,
     RotationConfig,
     WeeklySchedule,
     Vacation,
@@ -170,10 +172,15 @@ def weekday_es(d: date) -> str:
 CATEGORIES = [
     "Insumos urgentes",
     "Delivery / Cadete (efectivo)",
-    "Mantenimiento / Varios",
+    "Mantenimiento",
+    "Varios",
     "Imprevistos",
     "Otros (requiere nota)",
 ]
+
+# Categorias historicas: se aceptan al editar o importar datos viejos,
+# pero ya no se ofrecen para egresos nuevos.
+LEGACY_CATEGORIES = ("Mantenimiento / Varios",)
 
 EMPLOYEES = ["Paula", "Pato", "Lautaro", "Sofia", "Matias"]
 ADMINS = ["Bernardo", "Ximena"]
@@ -738,6 +745,10 @@ M_MENU_HTML = """
       <div class="sub">Hola, <b>{{u.username}}</b> <span class="pill">{{u.role}}</span></div>
 
       <div class="grid" style="margin-top:10px;">
+        {% if u.role == 'user' %}
+          <a class="btn" href="{{ url_for('m_attendance') }}">Marcar asistencia</a>
+          <a class="btn2" href="{{ url_for('m_my_hours') }}">Mis horas de la semana</a>
+        {% endif %}
         <a class="btn" href="{{ url_for('m_adv_new') }}">$ Solicitar adelanto</a>
         <a class="btn2" href="{{ url_for(\'m_adv_history\') }}">[Historial] Historial de adelantos</a>
 
@@ -750,9 +761,7 @@ M_MENU_HTML = """
         </form>
       </div>
 
-      <div class="muted" style="margin-top:12px;">
-        (Mas adelante: asistencia, stock, etc.)
-      </div>
+
     </div>
   </div>
 </body>
@@ -1047,6 +1056,23 @@ register_attendance_routes(
     BASE_CSS=BASE_CSS,
 )
 
+register_attendance_quick_routes(
+    app,
+    db=db,
+    login_required=login_required,
+    mobile_login_required=mobile_login_required,
+    mobile_current_user=mobile_current_user,
+    render_template_string=render_template_string,
+    request=request,
+    redirect=redirect,
+    url_for=url_for,
+    Attendance=Attendance,
+    AttendanceMark=AttendanceMark,
+    attendance_service=attendance_service,
+    BASE_CSS=BASE_CSS,
+    MOBILE_BASE_CSS=MOBILE_BASE_CSS,
+)
+
 register_attendance_io_routes(
     app,
     db=db,
@@ -1159,6 +1185,7 @@ register_caja_routes(
     TURNS=TURNS,
     TURN_NAMES=TURN_NAMES,
     CATEGORIES=CATEGORIES,
+    LEGACY_CATEGORIES=LEGACY_CATEGORIES,
     EMPLOYEES=EMPLOYEES,
     ADMINS=ADMINS,
     DB_PATH=DB_PATH,

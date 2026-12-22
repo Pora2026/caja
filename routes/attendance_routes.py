@@ -400,6 +400,7 @@ ASISTENCIA_HTML = """
   </div>
   {% endif %}
   <div class="main-actions">
+    <a class="btn" href="{{ url_for('attendance_week', week=d) }}"><b>Carga semanal</b></a>
     <a class="btn" href="{{ url_for('attendance_weekly_schedule', week=d) }}">Horarios semanales</a>
     <a class="btn" href="{{ url_for('att_config') }}">Configuracion</a>
     <details class="toolbox">

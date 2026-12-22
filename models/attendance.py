@@ -43,6 +43,27 @@ class AttendanceConsumption(db.Model):
     )
 
 
+class AttendanceMark(db.Model):
+    """Marca de entrada o salida hecha por el propio colaborador.
+
+    Se guarda aparte de Attendance para conservar la hora exacta, el origen y
+    el orden de las marcas aunque luego un administrador corrija el día.
+    """
+
+    id = db.Column(db.Integer, primary_key=True)
+    user_id = db.Column(db.Integer, db.ForeignKey("user.id"), nullable=False)
+    employee = db.Column(db.String(50), nullable=False)
+    day = db.Column(db.Date, nullable=False, index=True)
+    slot = db.Column(db.String(15), nullable=False)  # morning_in, morning_out, ...
+    marked_at = db.Column(db.DateTime, nullable=False)  # hora local Argentina
+    source = db.Column(db.String(10), nullable=False, default="MOBILE")
+    created_at = db.Column(db.DateTime, default=datetime.utcnow)
+
+    __table_args__ = (
+        db.UniqueConstraint("user_id", "day", "slot", name="uq_attmark_user_day_slot"),
+    )
+
+
 class RotationConfig(db.Model):
     id = db.Column(db.Integer, primary_key=True)
     week0_map = db.Column(db.String(500))

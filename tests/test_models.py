@@ -55,6 +55,7 @@ class ModelExtractionTests(unittest.TestCase):
             "shift_close",
             "attendance",
             "attendance_consumption",
+            "attendance_mark",
             "rotation_config",
             "vacation",
             "calendar_day",
