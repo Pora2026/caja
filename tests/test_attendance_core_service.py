@@ -125,6 +125,16 @@ class AttendanceCoreServiceTests(unittest.TestCase):
         self.assertEqual(calc["tardy_min"], 3)
         self.assertEqual(calc["payable_min"], 542)
 
+    def test_v2_up_to_ten_minutes_short_needs_no_justification(self):
+        for mi, minutes in (("07:58", 547), ("08:03", 542), ("08:05", 540)):
+            calc = self.service.compute_work_minutes_and_flags(self.row(day=self.V2_DAY, mi=mi))
+            self.assertEqual(calc["payable_min"], minutes)
+            self.assertEqual(calc["warnings"], [], mi)
+
+    def test_v2_more_than_ten_minutes_short_still_asks_for_a_novelty(self):
+        calc = self.service.compute_work_minutes_and_flags(self.row(day=self.V2_DAY, mi="08:06"))
+        self.assertIn("! Faltan horas: carga novedad", calc["warnings"])
+
     def test_v2_unjustified_extra_is_not_paid(self):
         calc = self.service.compute_work_minutes_and_flags(self.row(day=self.V2_DAY, ao="20:45"))
         self.assertEqual(calc["payable_min"], 550)
