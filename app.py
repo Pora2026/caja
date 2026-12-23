@@ -789,6 +789,7 @@ M_ADV_NEW_HTML = """
 <body>
   <div class="wrap">
     <div class="card">
+      <div style="margin-bottom:12px;"><a class="btn2" href="{{ url_for('m_menu') }}">&larr; Volver</a></div>
       <div class="title">Adelanto</div>
       <div class="sub">Solicitud de adelanto</div>
 
@@ -835,6 +836,7 @@ M_ADV_ADMIN_HTML = """
 <body>
   <div class="wrap">
     <div class="card">
+      <div style="margin-bottom:12px;"><a class="btn2" href="{{ url_for('m_menu') }}">&larr; Volver</a></div>
       <div class="title">Adelantos</div>
       <div class="sub">Pendientes de decision</div>
 
@@ -883,10 +885,6 @@ M_ADV_ADMIN_HTML = """
           {% endfor %}
         </div>
       {% endif %}
-
-      <div style="margin-top:12px;">
-        <a class="btn2" href="{{ url_for('m_menu') }}">Volver</a>
-      </div>
     </div>
   </div>
 </body>
@@ -913,6 +911,7 @@ M_ADV_HISTORY_HTML = """
 <body>
   <div class="wrap">
     <div class="card">
+      <div style="margin-bottom:12px;"><a class="btn2" href="{{ url_for('m_menu') }}">&larr; Volver</a></div>
       <div class="title">Historial</div>
       <div class="sub">Adelantos registrados</div>
 
@@ -948,10 +947,6 @@ M_ADV_HISTORY_HTML = """
             <tr><td colspan="{{ 6 if is_admin else 5 }}" class="muted">Sin adelantos.</td></tr>
           {% endif %}
         </table>
-      </div>
-
-      <div style="margin-top:12px;">
-        <a class="btn2" href="{{ url_for('m_menu') }}">Volver</a>
       </div>
     </div>
   </div>
