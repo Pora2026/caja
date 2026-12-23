@@ -172,7 +172,7 @@ M_ATT_HTML = """
         <form method="post" style="margin-top:14px;">
           <input type="hidden" name="slot" value="{{ next_slot }}">
           {% if ask_reason %}
-          <div style="margin-bottom:8px;"><b>Te quedaste mas tiempo. �Por que?</b></div>
+          <div style="margin-bottom:8px;"><b>Te quedaste más tiempo. ¿Por qué?</b></div>
           <input name="reason" maxlength="200" required placeholder="Motivo (ej: delivery, cierre de caja)" style="width:100%;font-size:18px;padding:10px;margin-bottom:10px;">
           {% endif %}
           <button class="btn big" type="submit">Marcar {{ next_label }}</button>
@@ -340,13 +340,13 @@ FORTNIGHT_HTML = """
 {% if is_admin %}
 <div class="box" style="margin-top:18px;">
   <b>Valor hora</b>
-  <div class="legend">$ x hs = valor base vigente � (1 + 1% por a�o de antig�edad) � 1,20 si es supervisor. Con fecha de ingreso, la antig�edad se calcula sola a la fecha de la quincena.</div>
+  <div class="legend">$ x hs = valor base vigente × (1 + 1% por año de antigüedad) × 1,20 si es supervisor. Con fecha de ingreso, la antigüedad se calcula sola a la fecha de la quincena.</div>
   <form method="post" action="{{ url_for('attendance_pay_settings') }}">
     <input type="hidden" name="fin" value="{{ end }}">
     Valor base inicial: <input name="base_rate" value="{{ base_rate }}" inputmode="decimal" style="width:90px;">
     <span class="legend">Vigente en esta quincena (con aumentos): <b>{{ base_now_txt }}</b></span>
     <table class="q" style="width:auto;margin-top:8px;">
-      <tr><th>Empleado</th><th>Ingreso</th><th>A�os (si no hay ingreso)</th><th>Supervisor</th><th>$ x hs</th></tr>
+      <tr><th>Empleado</th><th>Ingreso</th><th>Años (si no hay ingreso)</th><th>Supervisor</th><th>$ x hs</th></tr>
       {% for p in profiles %}
       <tr>
         <td class="emp">{{ p.name }}</td>
@@ -369,7 +369,7 @@ FORTNIGHT_HTML = """
           <input type="hidden" name="fin" value="{{ end }}"><input type="hidden" name="action" value="raise_del">
           <input type="hidden" name="raise_id" value="{{ x.id }}"><button class="btn" type="submit">Borrar</button></form></td></tr>
       {% endfor %}
-      {% if not raises %}<tr><td colspan="3" class="legend">Todav�a no hay aumentos cargados.</td></tr>{% endif %}
+      {% if not raises %}<tr><td colspan="3" class="legend">Todavía no hay aumentos cargados.</td></tr>{% endif %}
     </table>
     <form method="post" action="{{ url_for('attendance_pay_settings') }}" style="margin-top:6px;">
       <input type="hidden" name="fin" value="{{ end }}"><input type="hidden" name="action" value="raise_add">
