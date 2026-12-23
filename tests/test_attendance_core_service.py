@@ -89,7 +89,15 @@ class AttendanceCoreServiceTests(unittest.TestCase):
     def test_segment_tardiness_is_calculated_per_shift(self):
         self.assertEqual(
             self.service.segment_tardy_minutes("08:05", "07:55"),
-            10,
+            5,  # planificado 07:55: la tardanza cuenta desde las 08:00
+        )
+        self.assertEqual(
+            self.service.segment_tardy_minutes("08:00", "07:55"),
+            0,
+        )
+        self.assertEqual(
+            self.service.segment_tardy_minutes("08:01", "07:55"),
+            1,
         )
         self.assertEqual(
             self.service.segment_tardy_minutes("15:55", "15:55"),
@@ -99,6 +107,47 @@ class AttendanceCoreServiceTests(unittest.TestCase):
             self.service.segment_tardy_minutes("15:45", "15:55"),
             0,
         )
+
+    # ---- Reglas v2 (desde el 21/12/2026) ----
+    V2_DAY = date(2026, 12, 22)
+
+    def test_v2_arrival_inside_grace_is_paid_from_real_time(self):
+        calc = self.service.compute_work_minutes_and_flags(self.row(day=self.V2_DAY, mi="07:58"))
+        self.assertEqual(calc["tardy_min"], 0)
+        self.assertEqual(calc["payable_min"], 547)  # 9:07: los 3 min no se pagan
+
+    def test_v2_early_arrival_does_not_add_minutes(self):
+        calc = self.service.compute_work_minutes_and_flags(self.row(day=self.V2_DAY, mi="07:40"))
+        self.assertEqual(calc["payable_min"], 550)
+
+    def test_v2_tardiness_counts_from_eight(self):
+        calc = self.service.compute_work_minutes_and_flags(self.row(day=self.V2_DAY, mi="08:03"))
+        self.assertEqual(calc["tardy_min"], 3)
+        self.assertEqual(calc["payable_min"], 542)
+
+    def test_v2_unjustified_extra_is_not_paid(self):
+        calc = self.service.compute_work_minutes_and_flags(self.row(day=self.V2_DAY, ao="20:45"))
+        self.assertEqual(calc["payable_min"], 550)
+        justified = self.service.compute_work_minutes_and_flags(
+            self.row(day=self.V2_DAY, ao="20:45", notes="Esperó al delivery")
+        )
+        self.assertEqual(justified["payable_min"], 565)
+
+    def test_v2_exam_pays_full_planned_day(self):
+        calc = self.service.compute_work_minutes_and_flags(
+            self.row(day=self.V2_DAY, mi=None, mo=None, ai=None, ao=None, novelty="Examen")
+        )
+        self.assertEqual(calc["payable_min"], 550)
+
+    def test_v2_corrido_has_no_compensation(self):
+        exp = {"layout": "CORRIDO", "morning_in": "07:55", "morning_out": "17:00"}
+        self.assertEqual(self.service.corrido_compensation_minutes(date(2026, 12, 18), exp), 5)
+        self.assertEqual(self.service.corrido_compensation_minutes(self.V2_DAY, exp), 0)
+
+    def test_history_keeps_old_rules(self):
+        old_day = date(2026, 12, 15)
+        calc = self.service.compute_work_minutes_and_flags(self.row(day=old_day, mi="08:03"))
+        self.assertEqual(calc["tardy_min"], 8)
 
     def test_turn_layout_distinguishes_split_and_single_shift(self):
         self.assertEqual(

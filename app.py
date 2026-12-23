@@ -48,6 +48,7 @@ from routes.core_routes import (
 from routes.mobile_routes import register_mobile_routes
 from routes.attendance_routes import register_attendance_routes
 from routes.attendance_io_routes import register_attendance_io_routes
+from routes.attendance_quick_routes import register_attendance_quick_routes
 from routes.caja_routes import register_caja_routes
 from routes.wholesale_routes import register_wholesale_routes
 from extensions import db
@@ -58,6 +59,7 @@ from models import (
     ShiftClose,
     Attendance,
     AttendanceConsumption,
+    AttendanceMark,
     RotationConfig,
     WeeklySchedule,
     Vacation,
@@ -170,10 +172,15 @@ def weekday_es(d: date) -> str:
 CATEGORIES = [
     "Insumos urgentes",
     "Delivery / Cadete (efectivo)",
-    "Mantenimiento / Varios",
+    "Mantenimiento",
+    "Varios",
     "Imprevistos",
     "Otros (requiere nota)",
 ]
+
+# Categorias historicas: se aceptan al editar o importar datos viejos,
+# pero ya no se ofrecen para egresos nuevos.
+LEGACY_CATEGORIES = ("Mantenimiento / Varios",)
 
 EMPLOYEES = ["Paula", "Pato", "Lautaro", "Sofia", "Matias"]
 ADMINS = ["Bernardo", "Ximena"]
@@ -209,6 +216,7 @@ NOVELTY_ITEMS = [
     "Razones particulares",
     "Enfermedad",
     "Curso",
+    "Examen",
     "Vacaciones",
     "Delivery",
     "Otros",
@@ -338,6 +346,16 @@ def check_mobile_pin(user: User, pin: str) -> bool:
     if not user or not user.mobile_pin_hash:
         return False
     return check_password_hash(user.mobile_pin_hash, (pin or "").strip())
+
+def find_user_by_pin(pin: str):
+    """Colaborador activo dueño de ese PIN, o None. Respeta el bloqueo por intentos."""
+    pin = (pin or "").strip()
+    if not (pin.isdigit() and len(pin) == 4):
+        return None
+    user = User.query.filter_by(mobile_pin_fingerprint=_pin_fingerprint(pin), is_active=1).first()
+    if user is None or is_mobile_locked(user) or not check_mobile_pin(user, pin):
+        return None
+    return user
 
 def is_mobile_locked(user: User) -> bool:
     if not user:
@@ -738,6 +756,11 @@ M_MENU_HTML = """
       <div class="sub">Hola, <b>{{u.username}}</b> <span class="pill">{{u.role}}</span></div>
 
       <div class="grid" style="margin-top:10px;">
+        {% if u.role == 'user' %}
+          <a class="btn" href="{{ url_for('m_attendance') }}">Marcar asistencia</a>
+          <a class="btn2" href="{{ url_for('m_my_hours') }}">Mis horas de la semana</a>
+          <a class="btn2" href="{{ url_for('m_my_fortnight') }}">Mi quincena</a>
+        {% endif %}
         <a class="btn" href="{{ url_for('m_adv_new') }}">$ Solicitar adelanto</a>
         <a class="btn2" href="{{ url_for(\'m_adv_history\') }}">[Historial] Historial de adelantos</a>
 
@@ -750,9 +773,7 @@ M_MENU_HTML = """
         </form>
       </div>
 
-      <div class="muted" style="margin-top:12px;">
-        (Mas adelante: asistencia, stock, etc.)
-      </div>
+
     </div>
   </div>
 </body>
@@ -1047,6 +1068,31 @@ register_attendance_routes(
     BASE_CSS=BASE_CSS,
 )
 
+register_attendance_quick_routes(
+    app,
+    db=db,
+    login_required=login_required,
+    mobile_login_required=mobile_login_required,
+    mobile_current_user=mobile_current_user,
+    render_template_string=render_template_string,
+    request=request,
+    redirect=redirect,
+    url_for=url_for,
+    Attendance=Attendance,
+    AttendanceMark=AttendanceMark,
+    attendance_service=attendance_service,
+    BASE_CSS=BASE_CSS,
+    MOBILE_BASE_CSS=MOBILE_BASE_CSS,
+    WeeklySchedule=WeeklySchedule,
+    AttendanceConsumption=AttendanceConsumption,
+    current_user=current_user,
+    find_user_by_pin=find_user_by_pin,
+    qr_secret=app.config.get("SECRET_KEY") or "",
+    # Clave opcional para abrir la pantalla del QR sin iniciar sesión:
+    # /asistencia/qr?k=<QR_SCREEN_KEY>. Configurarla en Render y en la PC del local.
+    qr_screen_key=os.environ.get("QR_SCREEN_KEY", ""),
+)
+
 register_attendance_io_routes(
     app,
     db=db,
@@ -1159,6 +1205,7 @@ register_caja_routes(
     TURNS=TURNS,
     TURN_NAMES=TURN_NAMES,
     CATEGORIES=CATEGORIES,
+    LEGACY_CATEGORIES=LEGACY_CATEGORIES,
     EMPLOYEES=EMPLOYEES,
     ADMINS=ADMINS,
     DB_PATH=DB_PATH,
@@ -1196,5 +1243,6 @@ if __name__ == "__main__":
     # app.py sigue siendo el punto de entrada central.
     init_db()
     port = int(os.getenv("PORT", "5050"))
-    app.run(host="127.0.0.1", port=port, debug=False)
+    host = os.getenv("HOST", "127.0.0.1")
+    app.run(host=host, port=port, debug=False)
     

@@ -400,6 +400,9 @@ ASISTENCIA_HTML = """
   </div>
   {% endif %}
   <div class="main-actions">
+    <a class="btn" href="{{ url_for('attendance_week', week=d) }}"><b>Carga semanal</b></a>
+    <a class="btn" href="{{ url_for('attendance_fortnight') }}">Quincena</a>
+    <a class="btn" href="{{ url_for('attendance_qr_screen') }}">Pantalla QR</a>
     <a class="btn" href="{{ url_for('attendance_weekly_schedule', week=d) }}">Horarios semanales</a>
     <a class="btn" href="{{ url_for('att_config') }}">Configuracion</a>
     <details class="toolbox">
@@ -429,19 +432,20 @@ ASISTENCIA_HTML = """
     <label class="muted">Feriado</label><br>
     <select name="hday" style="min-width:220px;">
       <option value="" {% if hday=='' %}selected{% endif %}>-</option>
-      <option value="LABORABLE" {% if hday=='LABORABLE' %}selected{% endif %}>Feriado Laborable</option>
-      <option value="NO_LABORABLE" {% if hday=='NO_LABORABLE' %}selected{% endif %}>Feriado No laborable</option>
+      <option value="LABORABLE" {% if hday=='LABORABLE' %}selected{% endif %}>Feriado: medio turno, paga doble</option>
+      <option value="MEDIO_DIA" {% if hday=='MEDIO_DIA' %}selected{% endif %}>Feriado común: medio turno, paga normal</option>
+      <option value="NO_LABORABLE" {% if hday=='NO_LABORABLE' %}selected{% endif %}>Local cerrado: no se trabaja, paga normal</option>
     </select>
   </div>
   <div><button class="btn" type="submit">Aplicar</button></div>
 </form>
 
-{% if hday=='LABORABLE' %}
+{% if hday in ('LABORABLE', 'MEDIO_DIA') %}
 <div class="box" style="margin-top:12px;">
-  <b>Turnos del feriado laborable</b>
+  <b>Turnos del feriado</b>
   <div class="muted" style="margin:4px 0 10px;">
-    Se trabaja un solo medio turno y las horas efectivamente trabajadas se pagan x2.
-    Este día no se compara contra la jornada semanal normal.
+    Se trabaja un solo medio turno (5:05), como un sábado.
+    {% if hday == 'LABORABLE' %}Las horas trabajadas se pagan x2.{% else %}Se paga normal.{% endif %}
   </div>
   <form method="post" class="holiday-shifts">
     <input type="hidden" name="action" value="save_holiday_shifts">
@@ -467,6 +471,8 @@ ASISTENCIA_HTML = """
 <form method="post">
   <input type="hidden" name="action" value="save_times">
   <input type="hidden" name="d" value="{{d}}">
+  <!-- Botón por defecto: Enter guarda sin abrir el detalle de nadie. -->
+  <button type="submit" style="position:absolute;left:-9999px;" tabindex="-1" aria-hidden="true">Guardar</button>
 
   <table class="attendance-table">
     <tr>
@@ -489,7 +495,7 @@ ASISTENCIA_HTML = """
         <td>-</td>
         <td class="hours-cell"><b>00:00</b></td>
         <td class="detail-cell">
-          <a class="btn" href="{{ url_for('attendance_detail', d=d, employee=r.employee) }}">Ver</a>
+          <button class="btn" type="submit" name="goto_detail" value="{{r.employee}}" title="Guarda las horas y abre el detalle">Ver</button>
         </td>
       </tr>
       {% elif r.is_split %}
@@ -514,7 +520,7 @@ ASISTENCIA_HTML = """
           {% if r.generic_schedule_note %}<div class="day-warning">Diferencia de horas - justificar</div>{% endif %}
         </td>
         <td rowspan="2" class="detail-cell">
-          <a class="btn" href="{{ url_for('attendance_detail', d=d, employee=r.employee) }}">Ver</a>
+          <button class="btn" type="submit" name="goto_detail" value="{{r.employee}}" title="Guarda las horas y abre el detalle">Ver</button>
         </td>
       </tr>
       <tr class="subrow {% if r.is_vac %}vac-row{% elif r.has_warning %}warn-row{% endif %}">
@@ -570,7 +576,7 @@ ASISTENCIA_HTML = """
           {% if r.generic_schedule_note %}<div class="day-warning">Diferencia de horas - justificar</div>{% endif %}
         </td>
         <td class="detail-cell">
-          <a class="btn" href="{{ url_for('attendance_detail', d=d, employee=r.employee) }}">Ver</a>
+          <button class="btn" type="submit" name="goto_detail" value="{{r.employee}}" title="Guarda las horas y abre el detalle">Ver</button>
         </td>
       </tr>
       {% endif %}
@@ -905,9 +911,11 @@ def register_attendance_routes(
             msg=msg,
         )
 
-    @app.route('/asistencia/horarios', methods=['GET', 'POST'])
+    # Pantalla anterior (un solo horario para lunes a viernes). La reemplaza
+    # la grilla por día de attendance_quick_routes; queda accesible por las dudas.
+    @app.route('/asistencia/horarios-anterior', methods=['GET', 'POST'])
     @login_required
-    def attendance_weekly_schedule():
+    def attendance_weekly_schedule_old():
         raw_week = (
             request.args.get('week')
             or request.form.get('week')
@@ -1052,7 +1060,7 @@ def register_attendance_routes(
         if request.method == 'POST' and (request.form.get('action') or '').strip() == 'set_holiday':
             try:
                 h = (request.form.get('hday') or '').strip().upper()
-                if h not in ('', 'LABORABLE', 'NO_LABORABLE'):
+                if h not in ('', 'LABORABLE', 'MEDIO_DIA', 'NO_LABORABLE'):
                     h = ''
                 previous_hday = (hday or '').upper().strip()
                 attendance_service.set_holiday_type(day_obj, h)
@@ -1061,8 +1069,8 @@ def register_attendance_routes(
                 # restaura el patrón semanal base que había sido reemplazado
                 # por el override Mañana/Tarde/OFF de ese día.
                 if (
-                    previous_hday == 'LABORABLE'
-                    and h != 'LABORABLE'
+                    attendance_service.is_half_shift_holiday_type(previous_hday)
+                    and not attendance_service.is_half_shift_holiday_type(h)
                     and day_obj.weekday() < 5
                 ):
                     monday = attendance_service.week_monday(day_obj)
@@ -1094,7 +1102,7 @@ def register_attendance_routes(
 
         if request.method == 'POST' and err is None and (request.form.get('action') or '').strip() == 'save_holiday_shifts':
             try:
-                if (attendance_service.get_holiday_type(day_obj) or '').upper().strip() != 'LABORABLE':
+                if not attendance_service.is_half_shift_holiday_type(attendance_service.get_holiday_type(day_obj)):
                     raise ValueError('El día no está marcado como feriado laborable.')
 
                 for emp_name in active_employees:
@@ -1234,6 +1242,11 @@ def register_attendance_routes(
 
                 db.session.commit()
                 backup_caja_local_y_drive()
+                # "Ver" guarda primero lo tipeado y después abre el detalle,
+                # así no se pierden las horas cargadas en la grilla.
+                goto_detail = (request.form.get('goto_detail') or '').strip()
+                if goto_detail in active_employees:
+                    return redirect(url_for('attendance_detail', d=d, employee=goto_detail))
                 return redirect(url_for('asistencia', d=d, emp=empf, start=start, end=end, novf=novf))
             except Exception as ex:
                 db.session.rollback()
@@ -1318,11 +1331,8 @@ def register_attendance_routes(
                     row.notes = (request.form.get(f'{key}_notes') or '').strip() or None
                     calc = attendance_service.compute_work_minutes_and_flags(row)
                     jornada_min = attendance_service.jornada_min_for_day(day_obj)
-                    is_laborable_holiday = (
-                        (attendance_service.get_holiday_type(day_obj) or '')
-                        .upper()
-                        .strip()
-                        == 'LABORABLE'
+                    is_laborable_holiday = attendance_service.is_half_shift_holiday_type(
+                        attendance_service.get_holiday_type(day_obj)
                     )
                     if (
                         not is_laborable_holiday
@@ -1351,7 +1361,7 @@ def register_attendance_routes(
 
         hday = attendance_service.get_holiday_type(day_obj)
         holiday_shift_rows = []
-        if (hday or '').upper().strip() == 'LABORABLE':
+        if attendance_service.is_half_shift_holiday_type(hday):
             for emp_name in active_employees:
                 current_row = Attendance.query.filter_by(
                     day=day_obj,
@@ -1658,6 +1668,9 @@ def register_attendance_routes(
                     row.novelty_minutes = attendance_service.validate_novelty_minutes(
                         emp_name, day_obj, novelty, requested, attendance_id=row.id
                     )
+                elif novelty == 'Examen':
+                    attendance_service.validate_exam(emp_name, day_obj, attendance_id=row.id)
+                    row.novelty_minutes = 0
                 else:
                     row.novelty_minutes = 0
 

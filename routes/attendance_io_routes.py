@@ -896,6 +896,7 @@ def register_attendance_io_routes(
                         if ht not in (
                             "",
                             "LABORABLE",
+                            "MEDIO_DIA",
                             "NO_LABORABLE",
                         ):
                             ht = ""

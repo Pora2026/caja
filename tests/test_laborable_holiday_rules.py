@@ -97,7 +97,7 @@ class LaborableHolidayRulesTest(unittest.TestCase):
 
         source = Path("routes/attendance_routes.py").read_text(encoding="utf-8")
         self.assertIn("save_holiday_shifts", source)
-        self.assertIn("Turnos del feriado laborable", source)
+        self.assertIn("Turnos del feriado", source)
         self.assertIn("Aplicar turnos", source)
         self.assertIn("paga x2", source)
         self.assertIn("not in ('save_times', 'set_holiday', 'save_holiday_shifts')", source)
