@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from datetime import datetime
+from datetime import date, datetime
 
 from extensions import db
 
@@ -100,6 +100,17 @@ class PayProfile(db.Model):
     seniority_years = db.Column(db.Integer, nullable=False, default=0)
     is_supervisor = db.Column(db.Boolean, nullable=False, default=False)
     updated_at = db.Column(db.DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)
+
+
+class PayRaise(db.Model):
+    """Aumento general del valor hora, con fecha de vigencia (porcentaje)."""
+
+    __tablename__ = "pay_raise"
+
+    id = db.Column(db.Integer, primary_key=True)
+    effective = db.Column(db.Date, nullable=False)
+    percent = db.Column(db.Float, nullable=False)
+    created_at = db.Column(db.DateTime, default=datetime.utcnow)
 
 
 class PaySetting(db.Model):

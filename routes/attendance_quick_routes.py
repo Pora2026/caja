@@ -8,7 +8,7 @@ from datetime import date, timedelta
 
 from flask import Response, session
 
-from models.attendance import PayProfile, PaySetting, ScheduleTemplate
+from models.attendance import PayProfile, PayRaise, PaySetting, ScheduleTemplate
 
 from services.attendance_quick_service import (
     HALF_DAY_DISCOUNT_MIN,
@@ -340,15 +340,17 @@ FORTNIGHT_HTML = """
 {% if is_admin %}
 <div class="box" style="margin-top:18px;">
   <b>Valor hora</b>
-  <div class="legend">$ x hs = valor base × (1 + 1% por año de antigüedad) × 1,20 si es supervisor.</div>
+  <div class="legend">$ x hs = valor base vigente � (1 + 1% por a�o de antig�edad) � 1,20 si es supervisor. Con fecha de ingreso, la antig�edad se calcula sola a la fecha de la quincena.</div>
   <form method="post" action="{{ url_for('attendance_pay_settings') }}">
     <input type="hidden" name="fin" value="{{ end }}">
-    Valor base: <input name="base_rate" value="{{ base_rate }}" inputmode="decimal" style="width:90px;">
+    Valor base inicial: <input name="base_rate" value="{{ base_rate }}" inputmode="decimal" style="width:90px;">
+    <span class="legend">Vigente en esta quincena (con aumentos): <b>{{ base_now_txt }}</b></span>
     <table class="q" style="width:auto;margin-top:8px;">
-      <tr><th>Empleado</th><th>Años de antigüedad</th><th>Supervisor</th><th>$ x hs</th></tr>
+      <tr><th>Empleado</th><th>Ingreso</th><th>A�os (si no hay ingreso)</th><th>Supervisor</th><th>$ x hs</th></tr>
       {% for p in profiles %}
       <tr>
         <td class="emp">{{ p.name }}</td>
+        <td><input type="date" name="hire_{{ p.id }}" value="{{ p.hire }}"></td>
         <td><input name="years_{{ p.id }}" value="{{ p.years }}" inputmode="numeric" style="width:60px;"></td>
         <td><input type="checkbox" name="sup_{{ p.id }}" value="1" {% if p.supervisor %}checked{% endif %}></td>
         <td>{{ p.rate_txt }}</td>
@@ -357,13 +359,32 @@ FORTNIGHT_HTML = """
     </table>
     <button class="btn" type="submit" style="margin-top:8px;">Guardar valores</button>
   </form>
+  <div style="margin-top:14px;"><b>Aumentos</b>
+    <div class="legend">Cada aumento sube el valor base desde su fecha. Las quincenas anteriores no cambian.</div>
+    <table class="q" style="width:auto;margin-top:6px;">
+      <tr><th>Desde</th><th>Aumento %</th><th></th></tr>
+      {% for x in raises %}
+      <tr><td>{{ x.date }}</td><td>{{ x.percent }} %</td>
+        <td><form method="post" action="{{ url_for('attendance_pay_settings') }}" style="margin:0;">
+          <input type="hidden" name="fin" value="{{ end }}"><input type="hidden" name="action" value="raise_del">
+          <input type="hidden" name="raise_id" value="{{ x.id }}"><button class="btn" type="submit">Borrar</button></form></td></tr>
+      {% endfor %}
+      {% if not raises %}<tr><td colspan="3" class="legend">Todav�a no hay aumentos cargados.</td></tr>{% endif %}
+    </table>
+    <form method="post" action="{{ url_for('attendance_pay_settings') }}" style="margin-top:6px;">
+      <input type="hidden" name="fin" value="{{ end }}"><input type="hidden" name="action" value="raise_add">
+      Desde <input type="date" name="raise_date" required>
+      Aumento <input name="raise_pct" inputmode="decimal" style="width:60px;" required> %
+      <button class="btn" type="submit">Agregar aumento</button>
+    </form>
+  </div>
 </div>
 {% endif %}
 <div class="legend">
   <b>Hs a pagar</b> = Hs pagables − descuento por tardanzas (½ día = 4:35 cada 3 tardanzas en el mes).
   Las tardanzas cuentan desde la hora planificada + 5 min; una tardanza justificada con RP no cuenta.
   Las horas de más se pagan solo si están justificadas.
-  <b>Bruto</b> = Hs a pagar × $ x hs. <b>Neto</b> = Bruto − consumos y adelantos.
+  <b>Bruto</b> = Hs a pagar × $ x hs. <b>Neto</b> = Bruto - consumos - adelantos (los adelantos se cargan como consumo).
 </div>
 </body>
 </html>
@@ -1236,22 +1257,46 @@ def register_attendance_quick_routes(
         if not pay_ready["ok"]:
             PayProfile.__table__.create(bind=db.engine, checkfirst=True)
             PaySetting.__table__.create(bind=db.engine, checkfirst=True)
+            PayRaise.__table__.create(bind=db.engine, checkfirst=True)
             pay_ready["ok"] = True
 
-    def _base_rate() -> float:
+    def _base_rate(on: date | None = None) -> float:
+        """Valor base inicial por los aumentos vigentes hasta la fecha."""
         _pay_tables()
         s = db.session.get(PaySetting, "hour_rate_base")
         try:
-            return float(s.value) if s else DEFAULT_BASE_RATE
+            base = float(s.value) if s else DEFAULT_BASE_RATE
         except ValueError:
-            return DEFAULT_BASE_RATE
+            base = DEFAULT_BASE_RATE
+        on = on or local_today()
+        for rz in PayRaise.query.filter(PayRaise.effective <= on).order_by(PayRaise.effective.asc()).all():
+            base *= 1 + (rz.percent or 0) / 100.0
+        return base
+
+    def _hire_dates() -> dict:
+        _pay_tables()
+        out = {}
+        for s in PaySetting.query.filter(PaySetting.key.like("hire_%")).all():
+            try:
+                out[int(s.key[5:])] = date.fromisoformat(s.value)
+            except ValueError:
+                continue
+        return out
+
+    def _years_at(profile, hire: date | None, on: date) -> int:
+        """Antiguedad completa a la fecha. Con fecha de ingreso se calcula sola."""
+        if hire is not None and hire <= on:
+            years = on.year - hire.year - ((on.month, on.day) < (hire.month, hire.day))
+            return max(0, years)
+        return int(getattr(profile, "seniority_years", 0) or 0)
 
     def _profiles() -> dict:
         _pay_tables()
         return {p.user_id: p for p in PayProfile.query.all()}
 
-    def _rate(base: float, profile) -> float:
-        years = int(getattr(profile, "seniority_years", 0) or 0)
+    def _rate(base: float, profile, years: int | None = None) -> float:
+        if years is None:
+            years = int(getattr(profile, "seniority_years", 0) or 0)
         sup = bool(getattr(profile, "is_supervisor", False))
         return round(base * (1 + SENIORITY_PCT * years) * (1 + SUPERVISOR_PCT if sup else 1), 2)
 
@@ -1264,8 +1309,9 @@ def register_attendance_quick_routes(
     def _fortnight_rows(users, start: date, end: date, today: date):
         days = [start + timedelta(days=i) for i in range(13) if (start + timedelta(days=i)).weekday() != 6]
         month_start = start.replace(day=1)
-        base = _base_rate()
+        base = _base_rate(end)
         profiles = _profiles()
+        hires = _hire_dates()
         rows = []
         pending_total = 0
         for u in users:
@@ -1328,7 +1374,7 @@ def register_attendance_quick_routes(
                     )
             discount = len(discount_days) * HALF_DAY_DISCOUNT_MIN
             to_pay_min = max(0, payable - discount)
-            rate = _rate(base, profiles.get(u.id))
+            rate = _rate(base, profiles.get(u.id), _years_at(profiles.get(u.id), hires.get(u.id), end))
             gross = int(round(to_pay_min / 60 * rate))
             pending_total += pending
             rows.append({
@@ -1376,15 +1422,24 @@ def register_attendance_quick_routes(
             users = [u for u in users if me and u.id == me.id]
         rows, pending_total = _fortnight_rows(users, start, end, today)
 
-        base = _base_rate()
+        raw_base = _base_rate(date(1900, 1, 1))
+        base = _base_rate(end)
         profiles = _profiles()
+        hires = _hire_dates()
         profile_rows = [{
             "id": u.id,
             "name": u.username,
-            "years": int(getattr(profiles.get(u.id), "seniority_years", 0) or 0),
+            "hire": hires[u.id].isoformat() if u.id in hires else "",
+            "years": _years_at(profiles.get(u.id), hires.get(u.id), end),
             "supervisor": bool(getattr(profiles.get(u.id), "is_supervisor", False)),
-            "rate_txt": _money_txt(_rate(base, profiles.get(u.id))),
+            "rate_txt": _money_txt(_rate(
+                base, profiles.get(u.id), _years_at(profiles.get(u.id), hires.get(u.id), end))),
         } for u in users] if is_admin else []
+        raises = [{
+            "id": x.id,
+            "date": x.effective.strftime("%d/%m/%Y"),
+            "percent": f"{x.percent:g}",
+        } for x in PayRaise.query.order_by(PayRaise.effective.asc()).all()] if is_admin else []
 
         return render_template_string(
             FORTNIGHT_HTML,
@@ -1398,8 +1453,10 @@ def register_attendance_quick_routes(
             rows=rows,
             pending_total=pending_total,
             is_admin=is_admin,
-            base_rate=(f"{base:.2f}".rstrip("0").rstrip(".")),
+            base_rate=(f"{raw_base:.2f}".rstrip("0").rstrip(".")),
+            base_now_txt=_money_txt(base),
             profiles=profile_rows,
+            raises=raises,
         )
 
     @app.route("/asistencia/quincena/valores", methods=["POST"])
@@ -1410,6 +1467,24 @@ def register_attendance_quick_routes(
             return Response("Solo administradores.", status=403)
         _pay_tables()
         fin = (request.form.get("fin") or "").strip()[:10]
+        action = (request.form.get("action") or "").strip()
+        if action == "raise_add":
+            try:
+                eff = date.fromisoformat((request.form.get("raise_date") or "").strip())
+                pct = float((request.form.get("raise_pct") or "").strip().replace(",", "."))
+                if not -50 <= pct <= 500 or pct == 0:
+                    raise ValueError
+            except ValueError:
+                return redirect(url_for("attendance_fortnight", fin=fin))
+            db.session.add(PayRaise(effective=eff, percent=pct))
+            db.session.commit()
+            return redirect(url_for("attendance_fortnight", fin=fin))
+        if action == "raise_del":
+            rz = db.session.get(PayRaise, int(request.form.get("raise_id") or 0))
+            if rz is not None:
+                db.session.delete(rz)
+                db.session.commit()
+            return redirect(url_for("attendance_fortnight", fin=fin))
         raw = (request.form.get("base_rate") or "").strip().replace(",", ".")
         try:
             base = float(raw)
@@ -1429,6 +1504,19 @@ def register_attendance_quick_routes(
             except ValueError:
                 years = 0
             sup = request.form.get(f"sup_{u.id}") == "1"
+            hire_raw = (request.form.get(f"hire_{u.id}") or "").strip()
+            hs = db.session.get(PaySetting, f"hire_{u.id}")
+            try:
+                hire_val = date.fromisoformat(hire_raw).isoformat() if hire_raw else ""
+            except ValueError:
+                hire_val = hs.value if hs else ""
+            if hire_val:
+                if hs is None:
+                    db.session.add(PaySetting(key=f"hire_{u.id}", value=hire_val))
+                else:
+                    hs.value = hire_val
+            elif hs is not None:
+                db.session.delete(hs)
             p = profiles.get(u.id)
             if p is None:
                 db.session.add(PayProfile(user_id=u.id, seniority_years=years, is_supervisor=sup))
