@@ -367,7 +367,7 @@ def register_wholesale_routes(
     style.id = 'pora-wh-alert-style';
     style.textContent = `
       #pora-wh-alerts{position:fixed;top:12px;right:12px;width:min(520px,calc(100vw - 24px));z-index:99999;display:flex;flex-direction:column;gap:10px;pointer-events:none}
-      .pora-wh-alert{pointer-events:auto;border:1px solid rgba(0,0,0,.18);border-radius:14px;padding:12px 14px;box-shadow:0 10px 30px rgba(0,0,0,.24);font-family:Arial,sans-serif;color:#111}
+      .pora-wh-alert{position:relative;pointer-events:auto;border:1px solid rgba(0,0,0,.18);border-radius:14px;padding:12px 14px;box-shadow:0 10px 30px rgba(0,0,0,.24);font-family:Arial,sans-serif;color:#111}
       .pora-wh-alert.upcoming{background:#fff4c2;border-color:#e6bf3c}
       .pora-wh-alert.urgent{background:#ffe0b5;border-color:#e89a32}
       .pora-wh-alert.overdue{background:#ffd2d2;border-color:#dc5a5a}
@@ -387,7 +387,8 @@ def register_wholesale_routes(
       .pora-wh-sound-row select{min-width:150px;padding:7px;border:1px solid #aaa;border-radius:8px;background:#fff}
       .pora-wh-sound-preview{width:100%;border:1px solid #999;background:#f6f6f6;border-radius:9px;padding:8px 10px;font-weight:700;cursor:pointer;margin-top:8px}
       .pora-wh-sound-note{font-size:11px;color:#666;line-height:1.35;margin-top:8px}
-      @media(max-width:720px){#pora-wh-alerts{top:8px;right:8px;width:calc(100vw - 16px)}.pora-wh-alert{padding:12px}.pora-wh-alert-actions{display:grid;grid-template-columns:1fr 1fr}.pora-wh-alert-btn{text-align:center}#pora-wh-sound-control{right:8px;bottom:8px}.pora-wh-sound-panel{right:0;width:min(310px,calc(100vw - 16px))}}
+      .pora-wh-alert-x{position:absolute;top:6px;right:8px;width:30px;height:30px;border:0;border-radius:50%;background:rgba(0,0,0,.12);color:#111;font-size:20px;line-height:28px;cursor:pointer;padding:0}.pora-wh-alert-x:hover{background:rgba(0,0,0,.25)}.pora-wh-alert-title{padding-right:34px}
+@media(max-width:720px){#pora-wh-alerts{top:8px;right:8px;width:calc(100vw - 16px)}.pora-wh-alert{padding:12px}.pora-wh-alert-actions{display:grid;grid-template-columns:1fr 1fr}.pora-wh-alert-btn{text-align:center}#pora-wh-sound-control{right:8px;bottom:8px}.pora-wh-sound-panel{right:0;width:min(310px,calc(100vw - 16px))}}
     `;
     document.head.appendChild(style);
   }
@@ -595,7 +596,25 @@ def register_wholesale_routes(
     await refreshAlerts();
   }
 
+  const DISMISS_KEY = 'pora_wh_dismissed';
+  const DISMISS_MS = 30 * 60 * 1000;
+  function readDismissed(){
+    try{
+      const raw = JSON.parse(window.localStorage.getItem(DISMISS_KEY) || '{}');
+      const now = Date.now();
+      Object.keys(raw).forEach(k => { if(now - raw[k] > DISMISS_MS) delete raw[k]; });
+      return raw;
+    }catch(e){ return {}; }
+  }
+  function dismissAlert(a){
+    const raw = readDismissed();
+    raw[`${a.order_id}:${a.level}`] = Date.now();
+    window.localStorage.setItem(DISMISS_KEY, JSON.stringify(raw));
+  }
+
   function render(alerts){
+    const hidden = readDismissed();
+    alerts = (alerts || []).filter(a => !hidden[`${a.order_id}:${a.level}`]);
     const box = ensureBox();
     box.replaceChildren();
     if(!alerts || !alerts.length){
@@ -606,6 +625,12 @@ def register_wholesale_routes(
 
     alerts.forEach(a => {
       const card = el('div', `pora-wh-alert ${levelClass(a.level)}`);
+      const closeBtn = el('button','pora-wh-alert-x','\u00d7');
+      closeBtn.type = 'button';
+      closeBtn.title = 'Cerrar este aviso por 30 minutos';
+      closeBtn.setAttribute('aria-label','Cerrar aviso');
+      closeBtn.addEventListener('click',()=>{ dismissAlert(a); card.remove(); if(!box.children.length){ document.title = baseTitle; } });
+      card.appendChild(closeBtn);
       card.appendChild(el('div','pora-wh-alert-title',`${levelIcon(a.level)} ${a.title}`));
       const person = a.person_name ? ` · ${a.person_name}` : '';
       card.appendChild(el('div','pora-wh-alert-main',`${a.business_name}${person}`));
