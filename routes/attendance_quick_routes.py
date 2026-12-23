@@ -30,6 +30,7 @@ from services.attendance_quick_service import (
     preset_times,
     SCHEDULE_PRESETS,
     local_today,
+    missing_entries,
     next_slot,
     plan_text,
     planned_slots,
@@ -1018,6 +1019,10 @@ def register_attendance_quick_routes(
                         )
                         if tardy:
                             warn = True
+                        if missing_entries(slots, [m.slot for m in marks]):
+                            # Marcó la salida sin la entrada: se paga según horario hasta que se corrija.
+                            cell["status"] += " · falta marca de entrada"
+                            warn = True
                         cell["st_css"] = "st-warn" if warn else ("st-nov" if nov else "st-ok")
                 cells.append(cell)
             pending_total += pending
@@ -1078,9 +1083,12 @@ def register_attendance_quick_routes(
                 slot, err = _mark(u, now, "QR")
                 if slot:
                     session.pop("m_qr_token", None)
+                    note = ""
+                    if missing_entries(slots, [m.slot for m in marks] + [slot]):
+                        note = " No marcaste la entrada: avisale al encargado."
                     return redirect(url_for(
                         "m_attendance",
-                        msg=f"Listo: {SLOT_LABELS[slot].lower()} {now.strftime('%H:%M')}.",
+                        msg=f"Listo: {SLOT_LABELS[slot].lower()} {now.strftime('%H:%M')}.{note}",
                     ))
 
         return render_template_string(

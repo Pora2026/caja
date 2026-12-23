@@ -228,7 +228,25 @@ def choose_slot(slots: list[str], done: Iterable[str], expected: dict, now: date
             midpoint = (mo + ai) // 2
             if now.hour * 60 + now.minute >= midpoint:
                 slots = [s for s in slots if s.startswith("afternoon")]
-    return next_slot(slots, done_set)
+    nxt = next_slot(slots, done_set)
+    # Si falta la entrada pero ya pasó la mitad del turno, se ofrece la salida:
+    # quien se olvidó de marcar al entrar puede marcar al irse. La entrada
+    # queda vacía para que el encargado la revise.
+    if nxt in ("morning_in", "afternoon_in"):
+        out_slot = nxt.replace("_in", "_out")
+        start = _to_min((expected or {}).get(nxt))
+        end = _to_min((expected or {}).get(out_slot))
+        if out_slot in slots and out_slot not in done_set and start is not None and end is not None:
+            if now.hour * 60 + now.minute >= (start + end) // 2:
+                return out_slot
+    return nxt
+
+
+def missing_entries(slots: list[str], done: Iterable[str]) -> list[str]:
+    """Entradas sin marcar en turnos cuya salida sí se marcó."""
+    done_set = set(done)
+    return [s for s in ("morning_in", "afternoon_in")
+            if s in slots and s not in done_set and s.replace("_in", "_out") in done_set]
 
 
 def plan_text(expected: dict, layout: str) -> str:
