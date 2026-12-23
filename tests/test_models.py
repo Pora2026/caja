@@ -66,6 +66,8 @@ class ModelExtractionTests(unittest.TestCase):
             "employee_profile",
             "pay_raise",
             "pay_setting",
+            "push_key",
+            "push_subscription",
             "wholesale_customer",
             "wholesale_product",
             "wholesale_order",

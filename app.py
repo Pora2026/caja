@@ -50,6 +50,7 @@ from routes.attendance_routes import register_attendance_routes
 from routes.attendance_io_routes import register_attendance_io_routes
 from routes.attendance_quick_routes import register_attendance_quick_routes
 from routes.rrhh_mobile_routes import register_rrhh_routes
+from routes.push_routes import register_push_routes
 from routes.caja_routes import register_caja_routes
 from routes.wholesale_routes import register_wholesale_routes
 from extensions import db
@@ -767,7 +768,33 @@ M_MENU_HTML = """
         <a class="btn2" href="{{ url_for('m_rrhh') }}">RRHH{% if u.role == 'user' %} / Mis datos{% endif %}</a>
 
         {% if u.role == 'admin' %}
-          <a class="btn2" href="{{ url_for('m_adv_admin') }}">[Admin] Aprobar / Rechazar adelantos</a>
+          <a class="btn2" href="{{ url_for('m_adv_admin') }}">[Admin] Aprobar / Rechazar adelantos{% if pending %} ({{ pending }} pendientes){% endif %}</a>
+          <button class="btn2" type="button" id="push-btn" style="display:none;">Activar avisos en este celular</button>
+          <button class="btn2" type="button" id="push-test" style="display:none;">Enviar aviso de prueba</button>
+          <div class="muted" id="push-msg"></div>
+          <script>
+(function(){
+ var btn=document.getElementById('push-btn'),tst=document.getElementById('push-test'),msg=document.getElementById('push-msg');
+ if(!btn||!('serviceWorker' in navigator)||!('PushManager' in window)){return;}
+ btn.style.display='block'; tst.style.display='block';
+ function b64(s){var p='='.repeat((4-s.length%4)%4),b=(s+p).replace(/-/g,'+').replace(/_/g,'/'),r=atob(b),o=new Uint8Array(r.length);for(var i=0;i<r.length;i++){o[i]=r.charCodeAt(i);}return o;}
+ function say(t){msg.textContent=t;}
+ navigator.serviceWorker.register('/m/sw.js').then(function(reg){
+  if(Notification.permission==='granted'){reg.pushManager.getSubscription().then(function(s){if(s){btn.textContent='Avisos activados (tocar para reactivar)';}});}
+  btn.onclick=function(){
+   Notification.requestPermission().then(function(p){
+    if(p!=='granted'){say('Permiso denegado. Activalo en los ajustes del navegador.');return;}
+    return fetch('/m/push/key',{credentials:'same-origin'}).then(function(r){return r.json();}).then(function(k){
+     return reg.pushManager.subscribe({userVisibleOnly:true,applicationServerKey:b64(k.key)});
+    }).then(function(sub){
+     return fetch('/m/push/subscribe',{method:'POST',credentials:'same-origin',headers:{'Content-Type':'application/json'},body:JSON.stringify(sub)});
+    }).then(function(r){return r.json();}).then(function(j){say(j.ok?'Listo: vas a recibir los avisos en este celular.':'No se pudo activar.');});
+   }).catch(function(e){say('Error: '+e.message);});
+  };
+  tst.onclick=function(){fetch('/m/push/test',{method:'POST',credentials:'same-origin'}).then(function(){say('Prueba enviada. Tiene que llegar en unos segundos.');});};
+ });
+})();
+          </script>
         {% endif %}
 
         <form method="post" action="{{ url_for('m_logout') }}">
@@ -1063,6 +1090,13 @@ register_attendance_routes(
     GROUP_B=GROUP_B,
     attendance_service=attendance_service,
     BASE_CSS=BASE_CSS,
+)
+
+register_push_routes(
+    app,
+    mobile_login_required=mobile_login_required,
+    mobile_current_user=mobile_current_user,
+    request=request,
 )
 
 register_rrhh_routes(
