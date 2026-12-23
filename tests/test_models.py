@@ -63,6 +63,7 @@ class ModelExtractionTests(unittest.TestCase):
             "weekly_schedule",
             "schedule_template",
             "pay_profile",
+            "employee_profile",
             "pay_raise",
             "pay_setting",
             "wholesale_customer",

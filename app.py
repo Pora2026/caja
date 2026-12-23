@@ -49,6 +49,7 @@ from routes.mobile_routes import register_mobile_routes
 from routes.attendance_routes import register_attendance_routes
 from routes.attendance_io_routes import register_attendance_io_routes
 from routes.attendance_quick_routes import register_attendance_quick_routes
+from routes.rrhh_mobile_routes import register_rrhh_routes
 from routes.caja_routes import register_caja_routes
 from routes.wholesale_routes import register_wholesale_routes
 from extensions import db
@@ -763,6 +764,7 @@ M_MENU_HTML = """
         {% endif %}
         <a class="btn" href="{{ url_for('m_adv_new') }}">$ Solicitar adelanto</a>
         <a class="btn2" href="{{ url_for(\'m_adv_history\') }}">[Historial] Historial de adelantos</a>
+        <a class="btn2" href="{{ url_for('m_rrhh') }}">RRHH{% if u.role == 'user' %} / Mis datos{% endif %}</a>
 
         {% if u.role == 'admin' %}
           <a class="btn2" href="{{ url_for('m_adv_admin') }}">[Admin] Aprobar / Rechazar adelantos</a>
@@ -1061,6 +1063,21 @@ register_attendance_routes(
     GROUP_B=GROUP_B,
     attendance_service=attendance_service,
     BASE_CSS=BASE_CSS,
+)
+
+register_rrhh_routes(
+    app,
+    db=db,
+    mobile_login_required=mobile_login_required,
+    mobile_current_user=mobile_current_user,
+    render_template_string=render_template_string,
+    request=request,
+    redirect=redirect,
+    url_for=url_for,
+    attendance_service=attendance_service,
+    Attendance=Attendance,
+    AttendanceConsumption=AttendanceConsumption,
+    MOBILE_BASE_CSS=MOBILE_BASE_CSS,
 )
 
 register_attendance_quick_routes(

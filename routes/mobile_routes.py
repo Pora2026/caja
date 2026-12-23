@@ -1,3 +1,4 @@
+from services.notify_service import notify
 from datetime import date, datetime, timedelta
 from flask import abort, redirect, render_template_string, request, session, url_for
 
@@ -155,6 +156,11 @@ def register_mobile_routes(
                 db.session.add(ar)
                 db.session.commit()
                 backup_caja_local_y_drive()
+                notify(
+                    f"Adelanto pedido: {u.username} pidio ${int(amount):,} para el {req_date.strftime('%d/%m')}."
+                    f"{' Motivo: ' + reason if reason else ''}\nAprobar o rechazar: "
+                    f"{request.host_url.rstrip('/')}/m/admin/adelantos".replace(",", ".")
+                )
                 msg = "Solicitud enviada "
             except Exception as ex:
                 db.session.rollback()
