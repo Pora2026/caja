@@ -36,6 +36,7 @@ from services.attendance_quick_service import (
     planned_slots,
     week_days,
     week_monday,
+    _to_min,
 )
 
 DAY_NAMES = ["Lun", "Mar", "Mié", "Jue", "Vie", "Sáb", "Dom"]
@@ -170,6 +171,10 @@ M_ATT_HTML = """
       {% elif next_slot %}
         <form method="post" style="margin-top:14px;">
           <input type="hidden" name="slot" value="{{ next_slot }}">
+          {% if ask_reason %}
+          <div style="margin-bottom:8px;"><b>Te quedaste mas tiempo. �Por que?</b></div>
+          <input name="reason" maxlength="200" required placeholder="Motivo (ej: delivery, cierre de caja)" style="width:100%;font-size:18px;padding:10px;margin-bottom:10px;">
+          {% endif %}
           <button class="btn big" type="submit">Marcar {{ next_label }}</button>
         </form>
       {% else %}
@@ -237,6 +242,7 @@ QR_SCREEN_HTML = """
     <form method="post" action="{{ url_for('attendance_qr_pin') }}" autocomplete="off">
       <div><b>¿Sin celular? Marcá con tu PIN</b></div>
       <input name="pin" inputmode="numeric" pattern="[0-9]{4}" maxlength="4" placeholder="••••" required>
+      <input name="reason" maxlength="200" placeholder="Motivo (solo si te quedaste mas tiempo)">
       <button type="submit">Marcar</button>
       <div class="hint">El sistema pone la hora. Si te equivocás, avisale al encargado.</div>
     </form>
@@ -659,7 +665,14 @@ def register_attendance_quick_routes(
         has_payload = svc.attendance_has_stored_payload(row)
         return row, expected, layout, has_payload
 
-    def _mark(user, now, source: str):
+    def _needs_reason(slot, expected, now) -> bool:
+        """True si marca la salida despues de la hora del horario."""
+        if not slot or not slot.endswith("_out"):
+            return False
+        planned = _to_min((expected or {}).get(slot))
+        return planned is not None and now.hour * 60 + now.minute > planned
+
+    def _mark(user, now, source: str, reason: str = ""):
         """Registra la próxima marca del día. Devuelve (slot, error)."""
         emp = (user.username or "").strip()
         today = now.date()
@@ -671,6 +684,9 @@ def register_attendance_quick_routes(
         nxt = choose_slot(slots, [m.slot for m in marks], expected, now)
         if not nxt:
             return None, "La jornada de hoy ya está completa."
+        if _needs_reason(nxt, expected, now) and not (reason or "").strip():
+            return None, "Te quedaste mas tiempo: escribi el motivo para marcar la salida."
+        reason = (reason or "").strip()[:200]
         last = marks[-1].marked_at if marks else None
         if not can_mark(last, now):
             return None, "Ya marcaste hace un momento. Esperá unos minutos."
@@ -685,6 +701,16 @@ def register_attendance_quick_routes(
             ))
             row = _get_or_create_row(emp, today)
             setattr(row, nxt, now.strftime("%H:%M"))
+            if nxt.endswith("_in"):
+                # La salida queda puesta a la hora del horario: no hace falta marcarla.
+                out_slot = nxt.replace("_in", "_out")
+                planned_out = (expected or {}).get(out_slot)
+                if planned_out and not getattr(row, out_slot, None):
+                    setattr(row, out_slot, planned_out)
+            elif reason:
+                old = (row.notes or "").strip()
+                extra = f"{SLOT_LABELS[nxt]} {now.strftime('%H:%M')}: {reason}"
+                row.notes = f"{old} | {extra}" if old else extra
             if (row.novelty or "") in ("Inasistencia", "Delivery"):
                 row.novelty = None
             db.session.commit()
@@ -1080,7 +1106,7 @@ def register_attendance_quick_routes(
             elif posted != nxt:
                 err = "Esa marca ya estaba hecha. Revisá la lista."
             else:
-                slot, err = _mark(u, now, "QR")
+                slot, err = _mark(u, now, "QR", request.form.get("reason") or "")
                 if slot:
                     session.pop("m_qr_token", None)
                     note = ""
@@ -1103,6 +1129,7 @@ def register_attendance_quick_routes(
             next_label=(SLOT_LABELS.get(nxt, "") or "").lower(),
             marks=[{"label": SLOT_LABELS.get(m.slot, m.slot), "time": m.marked_at.strftime("%H:%M")} for m in marks],
             qr_ok=qr_ok,
+            ask_reason=_needs_reason(nxt, expected, now),
             msg=msg,
             err=err,
         )
@@ -1180,7 +1207,7 @@ def register_attendance_quick_routes(
                 return redirect(url_for("attendance_qr_screen", err="PIN incorrecto."))
             session["qr_pin_fails"] = 0
             now = local_now()
-            slot, err = _mark(user, now, "PC_PIN")
+            slot, err = _mark(user, now, "PC_PIN", request.form.get("reason") or "")
             if slot:
                 return redirect(url_for(
                     "attendance_qr_screen",

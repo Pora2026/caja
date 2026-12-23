@@ -723,7 +723,7 @@ ATTENDANCE_DETAIL_HTML = """
         <label class="muted">Cantidad</label>
         <select name="cons_count" id="cons_count" onchange="setRows()">
           {% for i in range(0, maxc+1) %}
-            <option value="{{i}}" {% if cons_count==i %}selected{% endif %}>{{i}}</option>
+            <option value="{{i}}" {% if (cons_count if cons_count > 0 else 1)==i %}selected{% endif %}>{{i}}</option>
           {% endfor %}
         </select>
       </div>
@@ -1698,6 +1698,8 @@ def register_attendance_routes(
                 for i in range(1, qty + 1):
                     item = (request.form.get(f'ci{i}') or '').strip() or None
                     amount = safe_int(request.form.get(f'cm{i}'))
+                    if item is None and not amount:
+                        continue
                     db.session.add(
                         AttendanceConsumption(
                             attendance_id=row.id,
