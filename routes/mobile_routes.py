@@ -1,3 +1,4 @@
+from services.push_service import push_to_admins
 from datetime import date, datetime, timedelta
 from flask import abort, redirect, render_template_string, request, session, url_for
 
@@ -117,7 +118,11 @@ def register_mobile_routes(
     @app.route("/m/menu")
     @mobile_login_required
     def m_menu():
-        return render_template_string(M_MENU_HTML, u=mobile_current_user())
+        u = mobile_current_user()
+        pending = 0
+        if u.role == "admin":
+            pending = AdvanceRequest.query.filter_by(status="PENDING").count()
+        return render_template_string(M_MENU_HTML, u=u, pending=pending)
 
     @app.route("/m/logout", methods=["POST"])
     def m_logout():
@@ -155,6 +160,11 @@ def register_mobile_routes(
                 db.session.add(ar)
                 db.session.commit()
                 backup_caja_local_y_drive()
+                push_to_admins(
+                    "Adelanto pendiente de aprobacion",
+                    f"{u.username} pidio ${int(amount):,} para el {req_date.strftime('%d/%m')}".replace(",", "."),
+                    "/m/admin/adelantos",
+                )
                 msg = "Solicitud enviada "
             except Exception as ex:
                 db.session.rollback()
