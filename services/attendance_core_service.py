@@ -15,9 +15,14 @@ class AttendanceCoreService:
     # Feriados en que se trabaja medio turno (como un sábado).
     HALF_SHIFT_HOLIDAYS = ("LABORABLE", "MEDIO_DIA")
     EXAM_LIMIT_PER_MONTH = 1
+    # Se puede trabajar hasta 10 min menos que la jornada sin justificar: esos minutos no se pagan.
+    SHORTFALL_OK_MIN = 10
 
     def uses_rules_v2(self, d) -> bool:
         return isinstance(d, date) and d >= self.RULES_V2_FROM
+
+    def shortfall_ok_min(self, d) -> int:
+        return int(self.SHORTFALL_OK_MIN) if self.uses_rules_v2(d) else 0
 
     def is_half_shift_holiday_type(self, htype) -> bool:
         return (htype or "").upper().strip() in self.HALF_SHIFT_HOLIDAYS
@@ -1200,7 +1205,7 @@ class AttendanceCoreService:
         if a.novelty == 'Tardanza' and tardy_min > 0:
             warnings.append(f'Tardanza: {tardy_min} min')
         if hday != 'LABORABLE':
-            if payable < jornada_min and (not (a.novelty or '').strip()):
+            if payable < jornada_min - self.shortfall_ok_min(d) and (not (a.novelty or '').strip()):
                 warnings.append('! Faltan horas: carga novedad')
             if payable > jornada_min and (not (a.notes or '').strip()):
                 warnings.append('! Horas extra: justifica en notas')
@@ -1294,7 +1299,7 @@ class AttendanceCoreService:
         elif hday == 'MEDIO_DIA':
             warnings.append('Feriado común: medio turno, paga normal')
         if hday != 'LABORABLE':
-            if payable < jornada_min:
+            if payable < jornada_min - self.shortfall_ok_min(d):
                 if total_worked > 0 and (not (a.novelty or '').strip()):
                     warnings.append('! Menos horas: carga una Novedad')
             if payable > jornada_min:
