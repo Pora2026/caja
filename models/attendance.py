@@ -43,11 +43,73 @@ class AttendanceConsumption(db.Model):
     )
 
 
+class AttendanceMark(db.Model):
+    """Marca de entrada o salida hecha por el propio colaborador.
+
+    Se guarda aparte de Attendance para conservar la hora exacta, el origen y
+    el orden de las marcas aunque luego un administrador corrija el día.
+    """
+
+    id = db.Column(db.Integer, primary_key=True)
+    user_id = db.Column(db.Integer, db.ForeignKey("user.id"), nullable=False)
+    employee = db.Column(db.String(50), nullable=False)
+    day = db.Column(db.Date, nullable=False, index=True)
+    slot = db.Column(db.String(15), nullable=False)  # morning_in, morning_out, ...
+    marked_at = db.Column(db.DateTime, nullable=False)  # hora local Argentina
+    source = db.Column(db.String(10), nullable=False, default="MOBILE")
+    created_at = db.Column(db.DateTime, default=datetime.utcnow)
+
+    __table_args__ = (
+        db.UniqueConstraint("user_id", "day", "slot", name="uq_attmark_user_day_slot"),
+    )
+
+
 class RotationConfig(db.Model):
     id = db.Column(db.Integer, primary_key=True)
     week0_map = db.Column(db.String(500))
     created_by = db.Column(db.String(50))
     created_at = db.Column(db.DateTime, default=datetime.utcnow)
+
+
+class ScheduleTemplate(db.Model):
+    """Horario modelo con nombre (ej. 'Cortado', 'Horario verano').
+
+    Se elige en la pantalla de horarios semanales para no tipear las horas.
+    Turno 2 vacío = horario corrido.
+    """
+
+    __tablename__ = "schedule_template"
+
+    id = db.Column(db.Integer, primary_key=True)
+    name = db.Column(db.String(60), nullable=False, unique=True)
+    in1 = db.Column(db.String(5), nullable=False)
+    out1 = db.Column(db.String(5), nullable=False)
+    in2 = db.Column(db.String(5))
+    out2 = db.Column(db.String(5))
+    sort = db.Column(db.Integer, nullable=False, default=0)
+    created_at = db.Column(db.DateTime, default=datetime.utcnow)
+
+
+class PayProfile(db.Model):
+    """Datos de sueldo de un colaborador: antigüedad y si es supervisor."""
+
+    __tablename__ = "pay_profile"
+
+    id = db.Column(db.Integer, primary_key=True)
+    user_id = db.Column(db.Integer, db.ForeignKey("user.id"), nullable=False, unique=True)
+    seniority_years = db.Column(db.Integer, nullable=False, default=0)
+    is_supervisor = db.Column(db.Boolean, nullable=False, default=False)
+    updated_at = db.Column(db.DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)
+
+
+class PaySetting(db.Model):
+    """Valores generales de sueldo (ej. valor hora base)."""
+
+    __tablename__ = "pay_setting"
+
+    key = db.Column(db.String(40), primary_key=True)
+    value = db.Column(db.String(60), nullable=False)
+    updated_at = db.Column(db.DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)
 
 
 class WeeklySchedule(db.Model):

@@ -7,6 +7,31 @@ from typing import Optional, Tuple
 
 
 class AttendanceCoreService:
+    # Reglas de liquidación vigentes desde la quincena que se paga el 02/01/2027.
+    # Los días anteriores conservan el cálculo histórico.
+    RULES_V2_FROM = date(2026, 12, 21)
+    # Se planifica 07:55 para estar trabajando a las 08:00: hasta 5 min no es tardanza.
+    ENTRY_GRACE_MIN = 5
+    # Feriados en que se trabaja medio turno (como un sábado).
+    HALF_SHIFT_HOLIDAYS = ("LABORABLE", "MEDIO_DIA")
+    EXAM_LIMIT_PER_MONTH = 1
+
+    def uses_rules_v2(self, d) -> bool:
+        return isinstance(d, date) and d >= self.RULES_V2_FROM
+
+    def is_half_shift_holiday_type(self, htype) -> bool:
+        return (htype or "").upper().strip() in self.HALF_SHIFT_HOLIDAYS
+
+    def _effective_in(self, actual_in: str, expected_in: str, d) -> str:
+        """Desde v2, llegar antes de la hora planificada no suma horas."""
+        if not self.uses_rules_v2(d):
+            return actual_in
+        real = self.time_to_min(actual_in or "")
+        expected = self.time_to_min(expected_in or "")
+        if real is None or expected is None or real >= expected:
+            return actual_in
+        return expected_in
+
     def __init__(
         self,
         *,
@@ -231,12 +256,15 @@ class AttendanceCoreService:
         return mo - mi
 
     def segment_tardy_minutes(self, actual_in: str, expected_in: str) -> int:
-        """Minutos de tardanza de una franja. Nunca devuelve valores negativos."""
+        """Minutos de tardanza de una franja. Nunca devuelve valores negativos.
+
+        Se cuenta desde la hora planificada + 5 min (07:55 -> tarde desde 08:01).
+        """
         real = self.time_to_min(actual_in or "")
         expected = self.time_to_min(expected_in or "")
         if real is None or expected is None:
             return 0
-        return max(0, real - expected)
+        return max(0, real - (expected + self.ENTRY_GRACE_MIN))
 
     def segment_early_exit_minutes(self, actual_out: str, expected_out: str) -> int:
         """Minutos de salida anticipada de una franja."""
@@ -379,7 +407,7 @@ class AttendanceCoreService:
         Mañana / Tarde / OFF, con override propio por fecha.
         Si no existe, conserva la lógica A/B histórica como fallback.
         """
-        if (self.get_holiday_type(d) or "").upper().strip() == "LABORABLE":
+        if self.is_half_shift_holiday_type(self.get_holiday_type(d)):
             return self.laborable_holiday_expected_for_employee(
                 emp,
                 d,
@@ -433,6 +461,9 @@ class AttendanceCoreService:
         No altera las horas reales y no se aplica a otras duraciones.
         """
         if d.weekday() >= 5:
+            return 0
+        # Desde v2 el corrido planificado es 07:55-17:05 (9:10): no hay compensación.
+        if self.uses_rules_v2(d):
             return 0
 
         layout = (
@@ -938,6 +969,8 @@ class AttendanceCoreService:
     def jornada_min_for_day(self, d: date) -> int:
         if d.weekday() == 5:
             return self.SATURDAY_MIN
+        if self.is_half_shift_holiday_type(self.get_holiday_type(d)):
+            return self.SATURDAY_MIN
         return self.JORNADA_MIN
 
     def get_holiday_type(self, d: date) -> str:
@@ -1026,6 +1059,41 @@ class AttendanceCoreService:
 
         return requested
 
+    def validate_exam(self, emp: str, d: date, *, attendance_id=None) -> None:
+        """Licencia por examen: hasta EXAM_LIMIT_PER_MONTH días por mes."""
+        start, end = self.month_range(d)
+        q = self.Attendance.query.filter(
+            self.Attendance.employee == emp,
+            self.Attendance.day >= start,
+            self.Attendance.day <= end,
+            self.Attendance.novelty == "Examen",
+        )
+        if attendance_id:
+            q = q.filter(self.Attendance.id != int(attendance_id))
+        if q.count() >= self.EXAM_LIMIT_PER_MONTH:
+            raise ValueError(
+                f"{emp} ya usó la licencia por examen de este mes "
+                f"(máximo {self.EXAM_LIMIT_PER_MONTH})."
+            )
+
+    def day_tardy_minutes(self, a, expected: dict) -> int:
+        """Suma de tardanzas de todos los ingresos planificados del día."""
+        layout = self.turn_layout(expected or {})
+        total = 0
+        pairs = []
+        if layout == "CORTADO":
+            pairs = [("morning_in", "morning_in"), ("afternoon_in", "afternoon_in")]
+        elif (expected or {}).get("morning_in"):
+            pairs = [("morning_in", "morning_in")]
+        elif (expected or {}).get("afternoon_in"):
+            pairs = [("afternoon_in", "afternoon_in")]
+        for real_field, exp_field in pairs:
+            total += self.segment_tardy_minutes(
+                getattr(a, real_field, None) or "",
+                (expected or {}).get(exp_field) or "",
+            )
+        return total
+
     def compute_work_minutes_and_flags(self, a) -> dict:
         emp = a.employee
         d = a.day
@@ -1043,7 +1111,7 @@ class AttendanceCoreService:
         hday = (self.get_holiday_type(d) or '').upper().strip()
         compensation_min = (
             0
-            if hday == 'LABORABLE'
+            if self.is_half_shift_holiday_type(hday)
             else self.corrido_compensation_minutes(d, exp)
         )
         jornada_min = planned_work_min + compensation_min
@@ -1072,6 +1140,9 @@ class AttendanceCoreService:
             return {'total_worked_min': 0, 'payable_min': 0, 'tardy_min': 0, 'rp_unpaid_min': 0, 'sick_unpaid_min': 0, 'compensation_min': 0, 'warnings': ['Inasistencia'], 'group': g, 'exp': exp}
         if a.novelty == 'Delivery':
             return {'total_worked_min': 0, 'payable_min': 0, 'tardy_min': 0, 'rp_unpaid_min': 0, 'sick_unpaid_min': 0, 'compensation_min': 0, 'warnings': ['Delivery (pago aparte)'], 'group': g, 'exp': exp}
+        if a.novelty == 'Examen':
+            # Licencia por examen: se paga la jornada planificada completa.
+            return {'total_worked_min': 0, 'payable_min': jornada_min, 'tardy_min': 0, 'rp_unpaid_min': 0, 'sick_unpaid_min': 0, 'compensation_min': 0, 'warnings': ['Examen'], 'group': g, 'exp': exp}
         if use_morning and (a.morning_in or a.morning_out):
             mi = a.morning_in or exp.get('morning_in')
             mo = a.morning_out or exp.get('morning_out')
@@ -1135,12 +1206,14 @@ class AttendanceCoreService:
                 warnings.append('! Horas extra: justifica en notas')
         if use_morning and (a.morning_in or a.morning_out):
             mi = a.morning_in or (exp.get('morning_in') or '')
+            mi = self._effective_in(mi, exp.get('morning_in'), d)
             mo = a.morning_out or (exp.get('morning_out') or '')
             mm = self.diff_minutes(mi, mo)
         else:
             mm = 0
         if use_afternoon and (a.afternoon_in or a.afternoon_out):
             ai = a.afternoon_in or (exp.get('afternoon_in') or '')
+            ai = self._effective_in(ai, exp.get('afternoon_in'), d)
             ao = a.afternoon_out or (exp.get('afternoon_out') or '')
             ma = self.diff_minutes(ai, ao)
         else:
@@ -1163,7 +1236,8 @@ class AttendanceCoreService:
         real_in = self.time_to_min(real_start or '')
         tardy_min = 0
         if exp_in is not None and real_in is not None:
-            tardy_min = max(0, real_in - exp_in)
+            grace = self.ENTRY_GRACE_MIN if self.uses_rules_v2(d) else 0
+            tardy_min = max(0, real_in - (exp_in + grace))
         payable = max(0, int(total_worked) + (compensation_min if total_worked > 0 else 0))
         rp_unpaid = 0
         sick_unpaid = 0
@@ -1217,6 +1291,8 @@ class AttendanceCoreService:
         elif hday == 'NO_LABORABLE':
             payable = int(jornada_min)
             warnings.append('Feriado no laborable: paga normal')
+        elif hday == 'MEDIO_DIA':
+            warnings.append('Feriado común: medio turno, paga normal')
         if hday != 'LABORABLE':
             if payable < jornada_min:
                 if total_worked > 0 and (not (a.novelty or '').strip()):
@@ -1224,6 +1300,9 @@ class AttendanceCoreService:
             if payable > jornada_min:
                 if not (a.notes or '').strip():
                     warnings.append('! Horas extra: carga Nota')
+                    # Desde v2, las horas de más se pagan solo si se justifican.
+                    if self.uses_rules_v2(d):
+                        payable = int(jornada_min)
         return {'total_worked_min': total_worked, 'payable_min': payable, 'tardy_min': tardy_min, 'rp_unpaid_min': rp_unpaid, 'sick_unpaid_min': sick_unpaid, 'compensation_min': compensation_min, 'warnings': warnings, 'group': g, 'exp': exp}
 
     def attendance_has_stored_payload(self, row) -> bool:
@@ -1281,13 +1360,11 @@ class AttendanceCoreService:
         # Los AUTO de colaboradores dados de baja son proyecciones de la
         # planificación, no asistencias confirmadas. No deben reaparecer
         # como jornadas trabajadas en el resumen operativo.
+        # Sólo colaboradores activos: los dados de baja no aparecen en pantallas
+        # ni filtros. Su historial queda guardado y vuelve si se los restaura.
         active_names = {name.casefold() for name in self.active_employee_names()}
         for a in q.all():
-            if (
-                (a.employee or '').strip().casefold() not in active_names
-                and (getattr(a, 'mode', None) or 'AUTO').upper() == 'AUTO'
-                and not self.attendance_has_stored_payload(a)
-            ):
+            if (a.employee or '').strip().casefold() not in active_names:
                 continue
             if (
                 (getattr(a, 'mode', None) or 'AUTO').upper() == 'AUTO'

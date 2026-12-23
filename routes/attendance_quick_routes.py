@@ -1,0 +1,1461 @@
+"""Rutas de carga rápida de asistencia (PC) y marcas desde el celular."""
+from __future__ import annotations
+
+import hmac
+import json
+import time
+from datetime import date, timedelta
+
+from flask import Response, session
+
+from models.attendance import PayProfile, PaySetting, ScheduleTemplate
+
+from services.attendance_quick_service import (
+    HALF_DAY_DISCOUNT_MIN,
+    JUSTIFIED_NOVELTIES,
+    fortnight_for,
+    tardy_discount_days,
+    qr_svg,
+    qr_token,
+    qr_token_valid,
+    QUICK_CHOICES,
+    SLOT_LABELS,
+    apply_quick_choice,
+    can_mark,
+    choose_slot,
+    current_choice,
+    detect_preset,
+    local_now,
+    PRESET_ORDER,
+    preset_times,
+    SCHEDULE_PRESETS,
+    local_today,
+    next_slot,
+    plan_text,
+    planned_slots,
+    week_days,
+    week_monday,
+)
+
+DAY_NAMES = ["Lun", "Mar", "Mié", "Jue", "Vie", "Sáb", "Dom"]
+
+WEEK_HTML = """
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<title>Asistencia - Semana</title>
+{{ base_css|safe }}
+<style>
+  body{max-width:1400px;}
+  .wk{width:100%;border-collapse:collapse;table-layout:fixed;}
+  .wk th{position:sticky;top:0;background:#f4f4f4;z-index:1;padding:8px 6px;}
+  .wk td{vertical-align:top;padding:6px;border:1px solid #e3e3e3;}
+  .wk td.emp{width:120px;font-weight:700;}
+  .plan{font-size:.78em;color:#666;margin-bottom:4px;}
+  .st{font-size:.8em;margin-top:4px;}
+  .st-pend{color:#9a5b00;font-weight:700;}
+  .st-ok{color:#1d7a46;font-weight:700;}
+  .st-warn{color:#b42318;font-weight:700;}
+  .st-nov{color:#6b3fa0;font-weight:700;}
+  .cell-off{background:#f7f7f7;color:#999;}
+  .cell-future{background:#fafafa;}
+  .cell-hol{background:#ffe3ec;}
+  .cell-vac{background:#efe7fb;}
+  .wk select{width:100%;}
+  .legend{display:flex;gap:14px;flex-wrap:wrap;font-size:.85em;margin:8px 0;}
+  .nav{display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin:10px 0;}
+  .tot{font-size:.85em;}
+</style>
+</head>
+<body>
+<div class="top">
+  <div>
+    <h2 style="margin:0;">Asistencia · Semana del {{ monday_txt }}</h2>
+    <a class="back" href="{{ url_for('asistencia') }}">&larr; Volver a asistencia</a><div class="muted"><a href="{{ url_for('asistencia') }}">Vista por día</a> · <a href="{{ url_for('attendance_weekly_schedule', week=monday) }}">Horarios semanales</a></div>
+  </div>
+</div>
+
+<div class="nav">
+  <a class="btn" href="{{ url_for('attendance_week', week=prev_week) }}">&lt; Semana anterior</a>
+  <a class="btn" href="{{ url_for('attendance_week', week=this_week) }}">Esta semana</a>
+  <a class="btn" href="{{ url_for('attendance_week', week=next_week) }}">Semana siguiente &gt;</a>
+  <a class="btn" href="{{ url_for('attendance_fortnight') }}"><b>Quincena</b></a>
+  <a class="btn" href="{{ url_for('attendance_qr_screen') }}">Pantalla QR</a>
+</div>
+
+{% if msg %}<div class="box" style="border-color:#7ad2a4;background:#dff5e6;"><b>{{msg}}</b></div>{% endif %}
+{% if err %}<div class="box" style="border-color:#ffb866;background:#ffe6d6;"><b>Error:</b> {{err}}</div>{% endif %}
+
+<div class="box">
+  Cada día queda <b>según horario</b> salvo que elijas otra cosa. Cambiá solo las excepciones y tocá <b>Guardar semana</b>.
+  Para tardanzas, razones particulares, enfermedad u horas distintas usá <b>Detalle</b>.
+  {% if pending %}<div class="st-pend" style="margin-top:6px;">{{pending}} día(s) sin confirmar.</div>{% endif %}
+</div>
+
+<div class="legend">
+  <span class="st-pend">● Sin confirmar</span>
+  <span class="st-ok">● Confirmado</span>
+  <span class="st-nov">● Con novedad</span>
+  <span class="st-warn">● Revisar</span>
+  <span>📱 Marcas con QR o PIN</span>
+  <span>✍ Cargado a mano (sin marca)</span>
+</div>
+
+<form method="post">
+<input type="hidden" name="action" value="save_week">
+<table class="wk">
+  <tr>
+    <th style="width:120px;">Empleado</th>
+    {% for d in days %}<th>{{ d.label }}</th>{% endfor %}
+    <th style="width:90px;">Horas</th>
+  </tr>
+  {% for e in grid %}
+  <tr>
+    <td class="emp">{{ e.employee }}</td>
+    {% for c in e.cells %}
+    <td class="{{ c.css }}">
+      <div class="plan">{{ c.plan }}</div>
+      {% if c.editable %}
+        <select name="{{ c.field }}">
+          {% if c.choice == 'KEEP' %}<option value="KEEP" selected>{{ c.novelty }} (detalle)</option>{% endif %}
+          {% for value, label in choices %}
+            <option value="{{value}}" {% if c.choice == value %}selected{% endif %}>{{label}}</option>
+          {% endfor %}
+        </select>
+      {% endif %}
+      <div class="st {{ c.st_css }}">{{ c.status }}{% if c.marks %} · 📱{{ c.marks }}{% endif %}</div>
+      {% if c.show_detail %}<div class="st"><a href="{{ url_for('attendance_detail', d=c.day, employee=e.employee) }}">Detalle</a></div>{% endif %}
+    </td>
+    {% endfor %}
+    <td class="tot"><b>{{ e.total }}</b>{% if e.pending %}<div class="st-pend">{{e.pending}} sin conf.</div>{% endif %}</td>
+  </tr>
+  {% endfor %}
+</table>
+<br>
+<button class="btn" type="submit">Guardar semana</button>
+</form>
+</body>
+</html>
+"""
+
+M_ATT_HTML = """
+<!doctype html>
+<html lang="es">
+<head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Asistencia</title>
+{{ mobile_css|safe }}
+<style>
+  .big{font-size:1.25em;padding:18px;width:100%;}
+  .mk{display:flex;justify-content:space-between;padding:6px 0;border-bottom:1px solid #eee;}
+  .clock{font-size:2.2em;font-weight:800;text-align:center;margin:8px 0;}
+</style>
+</head>
+<body>
+  <div class="wrap">
+    <div class="card">
+      <div class="title">Asistencia</div>
+      <div class="sub">{{ u.username }} · {{ today_txt }}</div>
+
+      {% if err %}<div class="err"><b>{{err}}</b></div>{% endif %}
+      {% if msg %}<div class="ok"><b>{{msg}}</b></div>{% endif %}
+
+      <div class="clock">{{ now_txt }}</div>
+      <div class="muted" style="text-align:center;">Horario de hoy: <b>{{ plan }}</b></div>
+
+      {% if not slots %}
+        <div class="err" style="margin-top:12px;">Hoy no tenés horario cargado. Avisale al encargado.</div>
+      {% elif next_slot and not qr_ok %}
+        <div class="err" style="margin-top:12px;"><b>Para marcar {{ next_label }}, escaneá el QR de la PC del local con la cámara del celular.</b></div>
+      {% elif next_slot %}
+        <form method="post" style="margin-top:14px;">
+          <input type="hidden" name="slot" value="{{ next_slot }}">
+          <button class="btn big" type="submit">Marcar {{ next_label }}</button>
+        </form>
+      {% else %}
+        <div class="ok" style="margin-top:12px;"><b>Jornada completa. ¡Gracias!</b></div>
+      {% endif %}
+
+      <div style="margin-top:14px;">
+        <b>Marcas de hoy</b>
+        {% for m in marks %}
+          <div class="mk"><span>{{ m.label }}</span><b>{{ m.time }}</b></div>
+        {% else %}
+          <div class="muted">Todavía no marcaste.</div>
+        {% endfor %}
+      </div>
+
+      <div class="grid" style="margin-top:14px;">
+        <a class="btn2" href="{{ url_for('m_my_hours') }}">Mis horas de la semana</a>
+        <a class="btn2" href="{{ url_for('m_menu') }}">Volver al menú</a>
+      </div>
+      <div class="muted" style="margin-top:10px;">Si te equivocaste, avisale al encargado para corregirlo.</div>
+    </div>
+  </div>
+</body>
+</html>
+"""
+
+QR_SCREEN_HTML = """
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Asistencia - QR</title>
+<style>
+  html,body{margin:0;height:100%;font-family:Arial,Helvetica,sans-serif;background:#fff;color:#222;}
+  .wrap{display:flex;height:100%;align-items:center;justify-content:center;gap:60px;flex-wrap:wrap;padding:20px;box-sizing:border-box;}
+  .qr{text-align:center;}
+  .qr img{width:min(60vh,82vw,420px);height:min(60vh,82vw,420px);border:10px solid #fff;box-shadow:0 0 0 2px #ddd;}
+  .clock{font-size:64px;font-weight:800;}
+  .date{font-size:22px;color:#666;margin-bottom:18px;}
+  .side{min-width:280px;}
+  .msg{font-size:22px;padding:14px;border-radius:10px;margin-bottom:16px;}
+  .ok{background:#dff5e6;border:2px solid #7ad2a4;}
+  .err{background:#ffe6d6;border:2px solid #ffb866;}
+  .off{display:none;color:#b42318;font-weight:700;margin-top:8px;}
+  input{font-size:28px;width:160px;text-align:center;letter-spacing:8px;padding:8px;}
+  button{font-size:22px;padding:10px 18px;margin-left:8px;cursor:pointer;}
+  .hint{color:#666;font-size:16px;margin-top:6px;}
+  .back{display:inline-block;margin:6px 0 4px;padding:8px 14px;font-size:16px;font-weight:700;border:1px solid #bbb;border-radius:8px;background:#f4f4f4;color:#222;text-decoration:none;}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <div class="qr">
+    <img id="qr" src="{{ url_for('attendance_qr_svg') }}" alt="QR de asistencia">
+    <div style="font-size:24px;margin-top:10px;"><b>Escaneá con el celular para marcar</b></div>
+    <div id="off" class="off">Sin conexión. Marcá con tu PIN o avisale al encargado.</div>
+    {% if test_link %}<div style="margin-top:8px;font-size:14px;">Prueba local: <a href="{{ test_link }}" target="_blank">abrir el enlace del QR</a> (vale 3 min)</div>{% endif %}
+  </div>
+  <div class="side">
+    <div class="clock" id="clock">--:--</div>
+    <div class="date" id="date"></div>
+    {% if msg %}<div class="msg ok" id="flash">✔ {{ msg }}</div>{% endif %}
+    {% if err %}<div class="msg err" id="flash">{{ err }}</div>{% endif %}
+    <form method="post" action="{{ url_for('attendance_qr_pin') }}" autocomplete="off">
+      <div><b>¿Sin celular? Marcá con tu PIN</b></div>
+      <input name="pin" inputmode="numeric" pattern="[0-9]{4}" maxlength="4" placeholder="••••" required>
+      <button type="submit">Marcar</button>
+      <div class="hint">El sistema pone la hora. Si te equivocás, avisale al encargado.</div>
+    </form>
+  </div>
+</div>
+<script>
+  var dias=["Domingo","Lunes","Martes","Miércoles","Jueves","Viernes","Sábado"];
+  function tick(){
+    var n=new Date();
+    var p=function(v){return (v<10?"0":"")+v;};
+    document.getElementById("clock").textContent=p(n.getHours())+":"+p(n.getMinutes());
+    document.getElementById("date").textContent=dias[n.getDay()]+" "+p(n.getDate())+"/"+p(n.getMonth()+1)+"/"+n.getFullYear();
+  }
+  function refresh(){
+    // Una sola descarga por ciclo: se muestra la imagen ya bajada (el SVG es no-store).
+    fetch("{{ url_for('attendance_qr_svg') }}?t="+Date.now(),{cache:"no-store"})
+      .then(function(r){if(!r.ok){throw new Error(r.status);}return r.blob();})
+      .then(function(b){
+        var el=document.getElementById("qr");
+        var old=el.dataset.blob;
+        el.src=URL.createObjectURL(b);el.dataset.blob=el.src;
+        if(old){URL.revokeObjectURL(old);}
+        document.getElementById("off").style.display="none";
+      })
+      .catch(function(){document.getElementById("off").style.display="block";});
+  }
+  tick(); setInterval(tick,1000); setInterval(refresh,30000);
+  if(document.getElementById("flash")){setTimeout(function(){location.href="{{ url_for('attendance_qr_screen') }}";},6000);}
+</script>
+</body>
+</html>
+"""
+
+FORTNIGHT_HTML = """
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<title>Asistencia - Quincena</title>
+{{ base_css|safe }}
+<style>
+  body{max-width:1400px;}
+  .q{width:100%;border-collapse:collapse;}
+  .q th{position:sticky;top:0;background:#f4f4f4;z-index:1;padding:8px 6px;font-size:.9em;}
+  .q td{padding:7px 6px;border-bottom:1px solid #e3e3e3;text-align:center;}
+  .q td.emp{text-align:left;font-weight:700;}
+  .pay{font-weight:800;font-size:1.05em;}
+  .bad{color:#b42318;font-weight:700;}
+  .pend{color:#9a5b00;font-weight:700;}
+  .nav{display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin:10px 0;}
+  .legend{font-size:.85em;color:#555;margin:8px 0;}
+  .back{display:inline-block;margin:6px 0 4px;padding:8px 14px;font-size:16px;font-weight:700;border:1px solid #bbb;border-radius:8px;background:#f4f4f4;color:#222;text-decoration:none;}
+</style>
+</head>
+<body>
+<div class="top">
+  <div>
+    <h2 style="margin:0;">Quincena del {{ start_txt }} al {{ end_txt }} · pago sábado {{ end_txt }}</h2>
+    <a class="back" href="{{ url_for('asistencia') }}">&larr; Volver a asistencia</a><div class="muted"><a href="{{ url_for('attendance_week', week=start) }}">Carga semanal</a></div>
+  </div>
+</div>
+<div class="nav">
+  <a class="btn" href="{{ url_for('attendance_fortnight', fin=prev_end) }}">&lt; Quincena anterior</a>
+  <a class="btn" href="{{ url_for('attendance_fortnight') }}">Actual</a>
+  <a class="btn" href="{{ url_for('attendance_fortnight', fin=next_end) }}">Quincena siguiente &gt;</a>
+</div>
+{% if pending_total %}<div class="box pend">Hay {{ pending_total }} día(s) sin confirmar. Confirmalos en la carga semanal antes de pagar.</div>{% endif %}
+<table class="q">
+  <tr>
+    <th>Empleado</th><th>Días trab.</th><th>Hs planificadas</th><th>Hs pagables</th>
+    <th>Tardanzas</th><th>Desc. ½ día</th><th>Hs a pagar</th>
+    <th>RP</th><th>Enfermedad</th><th>Examen</th><th>Vacac.</th><th>Inasist.</th><th>Feriado x2</th>
+    <th>$ x hs</th><th>Bruto</th><th>Consumos / adelantos</th><th>Neto</th><th>Sin confirmar</th>
+  </tr>
+  {% for r in rows %}
+  <tr>
+    <td class="emp">{{ r.employee }}</td>
+    <td>{{ r.days_worked }}</td>
+    <td>{{ r.planned }}</td>
+    <td>{{ r.payable }}</td>
+    <td class="{{ 'bad' if r.tardies else '' }}">{{ r.tardies }}{% if r.tardy_min %} ({{ r.tardy_min }} min){% endif %}</td>
+    <td class="{{ 'bad' if r.discounts else '' }}">{{ r.discount_txt }}</td>
+    <td class="pay">{{ r.to_pay }}</td>
+    <td>{{ r.rp }}</td><td>{{ r.sick }}</td><td>{{ r.exam }}</td><td>{{ r.vacation }}</td>
+    <td class="{{ 'bad' if r.absences else '' }}">{{ r.absences }}</td>
+    <td>{{ r.holiday_days }}</td>
+    <td>{{ r.rate_txt }}</td>
+    <td>{{ r.gross|money }}</td>
+    <td>{{ r.consumptions|money }}</td>
+    <td class="pay">{{ r.net|money }}</td>
+    <td class="{{ 'pend' if r.pending else '' }}">{{ r.pending }}</td>
+  </tr>
+  {% endfor %}
+</table>
+{% if is_admin %}
+<div class="box" style="margin-top:18px;">
+  <b>Valor hora</b>
+  <div class="legend">$ x hs = valor base × (1 + 1% por año de antigüedad) × 1,20 si es supervisor.</div>
+  <form method="post" action="{{ url_for('attendance_pay_settings') }}">
+    <input type="hidden" name="fin" value="{{ end }}">
+    Valor base: <input name="base_rate" value="{{ base_rate }}" inputmode="decimal" style="width:90px;">
+    <table class="q" style="width:auto;margin-top:8px;">
+      <tr><th>Empleado</th><th>Años de antigüedad</th><th>Supervisor</th><th>$ x hs</th></tr>
+      {% for p in profiles %}
+      <tr>
+        <td class="emp">{{ p.name }}</td>
+        <td><input name="years_{{ p.id }}" value="{{ p.years }}" inputmode="numeric" style="width:60px;"></td>
+        <td><input type="checkbox" name="sup_{{ p.id }}" value="1" {% if p.supervisor %}checked{% endif %}></td>
+        <td>{{ p.rate_txt }}</td>
+      </tr>
+      {% endfor %}
+    </table>
+    <button class="btn" type="submit" style="margin-top:8px;">Guardar valores</button>
+  </form>
+</div>
+{% endif %}
+<div class="legend">
+  <b>Hs a pagar</b> = Hs pagables − descuento por tardanzas (½ día = 4:35 cada 3 tardanzas en el mes).
+  Las tardanzas cuentan desde la hora planificada + 5 min; una tardanza justificada con RP no cuenta.
+  Las horas de más se pagan solo si están justificadas.
+  <b>Bruto</b> = Hs a pagar × $ x hs. <b>Neto</b> = Bruto − consumos y adelantos.
+</div>
+</body>
+</html>
+"""
+
+M_FORTNIGHT_HTML = """
+<!doctype html>
+<html lang="es">
+<head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Mi quincena</title>
+{{ mobile_css|safe }}
+<style>.dr{padding:7px 0;border-bottom:1px solid #eee;} .dr .h{float:right;font-weight:800;}</style>
+</head>
+<body>
+  <div class="wrap">
+    <div class="card">
+      <div class="title">Mi quincena</div>
+      <div class="sub">{{ start_txt }} al {{ end_txt }} · pago sábado {{ end_txt }}</div>
+      <div class="grid" style="grid-template-columns:1fr 1fr;margin:8px 0;">
+        <a class="btn2" href="{{ url_for('m_my_fortnight', fin=prev_end) }}">&lt; Anterior</a>
+        <a class="btn2" href="{{ url_for('m_my_fortnight', fin=next_end) }}">Siguiente &gt;</a>
+      </div>
+      {% for r in rows %}
+        <div class="dr">Días trabajados <span class="h">{{ r.days_worked }}</span></div>
+        <div class="dr">Horas a pagar <span class="h">{{ r.to_pay }}</span></div>
+        <div class="dr">Tardanzas <span class="h">{{ r.tardies }}</span></div>
+        <div class="dr">Descuento por tardanzas <span class="h">{{ r.discount_txt }}</span></div>
+        <div class="dr">Vacaciones (días) <span class="h">{{ r.vacation }}</span></div>
+        <div class="dr">Inasistencias <span class="h">{{ r.absences }}</span></div>
+        <div class="dr">Valor hora <span class="h">{{ r.rate_txt }}</span></div>
+        <div class="dr">Bruto <span class="h">{{ r.gross|money }}</span></div>
+        <div class="dr">Consumos y adelantos <span class="h">{{ r.consumptions|money }}</span></div>
+        <div class="dr"><b>Neto</b> <span class="h">{{ r.net|money }}</span></div>
+        {% if r.pending %}<div class="muted" style="margin-top:6px;">{{ r.pending }} día(s) sin confirmar todavía.</div>{% endif %}
+      {% endfor %}
+      <div class="muted" style="margin-top:8px;">Es un cálculo previo. El encargado confirma el pago.</div>
+      <div class="grid" style="margin-top:14px;">
+        <a class="btn2" href="{{ url_for('m_my_hours') }}">Mis horas de la semana</a>
+        <a class="btn2" href="{{ url_for('m_menu') }}">Volver al menú</a>
+      </div>
+    </div>
+  </div>
+</body>
+</html>
+"""
+
+M_HOURS_HTML = """
+<!doctype html>
+<html lang="es">
+<head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Mis horas</title>
+{{ mobile_css|safe }}
+<style>.dr{padding:8px 0;border-bottom:1px solid #eee;} .dr .h{float:right;font-weight:800;}</style>
+</head>
+<body>
+  <div class="wrap">
+    <div class="card">
+      <div class="title">Mis horas</div>
+      <div class="sub">Semana del {{ monday_txt }}</div>
+      <div class="grid" style="grid-template-columns:1fr 1fr;margin:8px 0;">
+        <a class="btn2" href="{{ url_for('m_my_hours', week=prev_week) }}">&lt; Anterior</a>
+        <a class="btn2" href="{{ url_for('m_my_hours', week=next_week) }}">Siguiente &gt;</a>
+      </div>
+      {% for r in rows %}
+        <div class="dr">
+          <b>{{ r.label }}</b> <span class="h">{{ r.hours }}</span>
+          <div class="muted">Previsto: {{ r.plan }}{% if r.marks %} · Marcado: {{ r.marks }}{% endif %}</div>
+          {% if r.novelty %}<div class="muted">Novedad: {{ r.novelty }}</div>{% endif %}
+        </div>
+      {% endfor %}
+      <div style="margin-top:10px;"><b>Total confirmado: {{ total }}</b></div>
+      <div class="muted">Las horas se confirman cuando el encargado cierra la semana.</div>
+      <div class="grid" style="margin-top:14px;">
+        <a class="btn2" href="{{ url_for('m_attendance') }}">Marcar asistencia</a>
+        <a class="btn2" href="{{ url_for('m_menu') }}">Volver al menú</a>
+      </div>
+    </div>
+  </div>
+</body>
+</html>
+"""
+
+
+SCHEDULE_HTML = """
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<title>Horarios semanales</title>
+{{ base_css|safe }}
+<style>
+  body{max-width:1500px;}
+  .sch{width:100%;border-collapse:collapse;table-layout:fixed;}
+  .sch th{position:sticky;top:0;background:#f4f4f4;z-index:1;padding:8px 6px;}
+  .sch td{vertical-align:top;padding:6px;border:1px solid #e3e3e3;}
+  .sch td.emp{width:150px;}
+  .sch select{width:100%;font-size:.9em;}
+  .t{display:flex;gap:2px;align-items:center;margin-top:3px;font-size:.8em;color:#555;}
+  .t span{width:18px;}
+  .t input{width:50%;min-width:0;font-size:.95em;}
+  .times{font-size:.78em;color:#555;margin-top:4px;}
+  .hol{background:#ffe3ec;}
+  .draft{color:#9a5b00;font-weight:700;}
+  .nav{display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin:10px 0;}
+  .copy{margin-top:6px;font-size:.8em;padding:4px 6px;cursor:pointer;}
+  .back{display:inline-block;margin:6px 0 4px;padding:8px 14px;font-size:16px;font-weight:700;border:1px solid #bbb;border-radius:8px;background:#f4f4f4;color:#222;text-decoration:none;}
+  .tpl{border-collapse:collapse;margin-top:8px;}
+  .tpl td,.tpl th{border:1px solid #e3e3e3;padding:6px 8px;text-align:left;}
+  .tpl input[type=time]{width:110px;}
+</style>
+</head>
+<body>
+<div class="top">
+  <div>
+    <h2 style="margin:0;">Horarios · Semana del {{ week_label }}</h2>
+    <a class="back" href="{{ url_for('asistencia') }}">&larr; Volver a asistencia</a><div class="muted"><a href="{{ url_for('attendance_week', week=monday) }}">Carga semanal</a></div>
+  </div>
+</div>
+<div class="nav">
+  <a class="btn" href="{{ url_for('attendance_weekly_schedule', week=prev_week) }}">&lt; Semana anterior</a>
+  <a class="btn" href="{{ url_for('attendance_weekly_schedule', week=this_week) }}">Esta semana</a>
+  <a class="btn" href="{{ url_for('attendance_weekly_schedule', week=next_week) }}">Semana siguiente &gt;</a>
+</div>
+{% if msg %}<div class="box" style="border-color:#7ad2a4;background:#dff5e6;"><b>{{msg}}</b></div>{% endif %}
+{% if err %}<div class="box" style="border-color:#ffb866;background:#ffe6d6;"><b>Error:</b> {{err}}</div>{% endif %}
+{% if has_draft %}<div class="box draft">Hay días sin guardar: se muestran los de la semana anterior. Revisalos y tocá Guardar semana.</div>{% endif %}
+
+<div class="box">
+  Elegí el horario de cada día. Las horas se completan solas y las podés cambiar a mano.
+  <b>Copiar lunes a la semana</b> repite el lunes de esa persona de martes a sábado.
+  <b>1</b> = primer turno, <b>2</b> = segundo turno (vacío si es corrido). Los feriados se cargan desde la vista por día.
+</div>
+
+<form method="post" id="schform">
+<input type="hidden" name="week" value="{{ monday }}">
+<table class="sch">
+  <tr>
+    <th style="width:150px;">Empleado</th>
+    {% for d in days %}<th class="{{ 'hol' if d.holiday else '' }}">{{ d.label }}{% if d.holiday %}<div class="muted">{{ d.holiday }}</div>{% endif %}</th>{% endfor %}
+    <th style="width:70px;">Horas</th>
+  </tr>
+  {% for e in rows %}
+  <tr data-emp="{{ e.id }}">
+    <td class="emp"><b>{{ e.username }}</b><br>
+      <button type="button" class="copy" onclick="copyMonday(this)">Copiar lunes a la semana</button>
+    </td>
+    {% for c in e.cells %}
+    <td class="cell {{ 'hol' if c.holiday else '' }}">
+      <select name="p_{{ e.id }}_{{ c.day }}" class="pick" onchange="pick(this)">
+        {% for t in templates %}
+          <option value="{{ t.id }}" {% if c.code == t.id|string %}selected{% endif %}>{{ t.name }}</option>
+        {% endfor %}
+        <option value="FRANCO" {% if c.code == 'FRANCO' %}selected{% endif %}>Franco</option>
+        <option value="CUSTOM" {% if c.code == 'CUSTOM' %}selected{% endif %}>A mano</option>
+      </select>
+      <div class="t"><span>1</span><input type="time" name="i1_{{ e.id }}_{{ c.day }}" value="{{ c.i1 }}" oninput="manual(this)"><input type="time" name="o1_{{ e.id }}_{{ c.day }}" value="{{ c.o1 }}" oninput="manual(this)"></div>
+      <div class="t"><span>2</span><input type="time" name="i2_{{ e.id }}_{{ c.day }}" value="{{ c.i2 }}" oninput="manual(this)"><input type="time" name="o2_{{ e.id }}_{{ c.day }}" value="{{ c.o2 }}" oninput="manual(this)"></div>
+      <div class="times">{{ c.hours }}{% if c.draft %} <span class="draft">(sin guardar)</span>{% endif %}</div>
+    </td>
+    {% endfor %}
+    <td><b>{{ e.total }}</b></td>
+  </tr>
+  {% endfor %}
+</table>
+<br>
+<button class="btn" type="submit" name="action" value="save">Guardar semana</button>
+<button class="btn" type="submit" name="action" value="copy_previous" onclick="return confirm('¿Copiar los horarios de la semana anterior? Reemplaza lo cargado en esta semana.')">Copiar semana anterior</button>
+</form>
+
+<h3 style="margin-top:28px;">Horarios guardados</h3>
+<div class="muted">Aparecen en la lista de cada día. Borrar uno no cambia los días ya guardados.</div>
+<table class="tpl">
+  <tr><th>Nombre</th><th>Turno 1</th><th>Turno 2</th><th></th></tr>
+  {% for t in templates %}
+  <tr>
+    <td>{{ t.name }}</td>
+    <td>{{ t.in1 }} a {{ t.out1 }}</td>
+    <td>{% if t.in2 %}{{ t.in2 }} a {{ t.out2 }}{% else %}-{% endif %}</td>
+    <td>
+      <form method="post" style="margin:0;" onsubmit="return confirm('¿Borrar el horario {{ t.name }}?')">
+        <input type="hidden" name="week" value="{{ monday }}">
+        <input type="hidden" name="tpl_id" value="{{ t.id }}">
+        <button class="btn" type="submit" name="action" value="tpl_delete">Borrar</button>
+      </form>
+    </td>
+  </tr>
+  {% endfor %}
+  <tr>
+    <td><input form="tpladd" name="tpl_name" placeholder="Ej: Horario verano" maxlength="60" required></td>
+    <td><input form="tpladd" type="time" name="tpl_in1" required> a <input form="tpladd" type="time" name="tpl_out1" required></td>
+    <td><input form="tpladd" type="time" name="tpl_in2"> a <input form="tpladd" type="time" name="tpl_out2"></td>
+    <td><button form="tpladd" class="btn" type="submit" name="action" value="tpl_add">+ Agregar horario</button></td>
+  </tr>
+</table>
+<form method="post" id="tpladd"><input type="hidden" name="week" value="{{ monday }}"></form>
+<p class="muted"><a href="{{ url_for('attendance_weekly_schedule_old', week=monday) }}">Pantalla anterior de horarios</a></p>
+
+<script>
+  var TPL = {{ templates_json|safe }};
+  function inputs(td){ return td.querySelectorAll('input[type=time]'); }
+  function pick(sel){
+    var td = sel.closest('td'), v = sel.value, ins = inputs(td);
+    if (v === 'CUSTOM') return;
+    var t = TPL[v] || ['', '', '', ''];
+    for (var i = 0; i < 4; i++) ins[i].value = t[i] || '';
+  }
+  function manual(inp){
+    var td = inp.closest('td'), sel = td.querySelector('select.pick'), ins = inputs(td);
+    var cur = [ins[0].value, ins[1].value, ins[2].value, ins[3].value].join('|');
+    var found = 'CUSTOM';
+    if (cur === '|||') found = 'FRANCO';
+    for (var k in TPL) { if (TPL[k].join('|') === cur) { found = k; break; } }
+    sel.value = found;
+  }
+  function copyMonday(btn){
+    var cells = btn.closest('tr').querySelectorAll('td.cell');
+    if (!cells.length) return;
+    var src = cells[0], sv = src.querySelector('select.pick').value, si = inputs(src);
+    for (var c = 1; c < cells.length; c++) {
+      cells[c].querySelector('select.pick').value = sv;
+      var di = inputs(cells[c]);
+      for (var i = 0; i < 4; i++) di[i].value = si[i].value;
+    }
+  }
+</script>
+</body>
+</html>
+"""
+
+
+def _parse_week(value, today: date) -> date:
+    try:
+        d = date.fromisoformat((value or "").strip()[:10])
+    except ValueError:
+        d = today
+    return week_monday(d)
+
+
+def register_attendance_quick_routes(
+    app,
+    *,
+    db,
+    login_required,
+    mobile_login_required,
+    mobile_current_user,
+    render_template_string,
+    request,
+    redirect,
+    url_for,
+    Attendance,
+    AttendanceMark,
+    attendance_service,
+    BASE_CSS,
+    MOBILE_BASE_CSS,
+    WeeklySchedule=None,
+    AttendanceConsumption=None,
+    current_user=None,
+    find_user_by_pin=None,
+    qr_secret="",
+    qr_screen_key="",
+):
+    svc = attendance_service
+    table_ready = {"ok": False}
+
+    def _ensure_table():
+        """Crea la tabla de marcas si falta.
+
+        En Render la app arranca con gunicorn y no siempre pasa por init_db(),
+        así que la tabla nueva se crea sola la primera vez que se usa.
+        """
+        if table_ready["ok"]:
+            return
+        AttendanceMark.__table__.create(bind=db.engine, checkfirst=True)
+        table_ready["ok"] = True
+
+    def _row(emp: str, d: date):
+        return Attendance.query.filter_by(day=d, employee=emp).first()
+
+    def _get_or_create_row(emp: str, d: date):
+        row = _row(emp, d)
+        if row is None:
+            row = Attendance(day=d, employee=emp, mode="AUTO")
+            db.session.add(row)
+            db.session.flush()
+        if row.group_code not in ("A", "B"):
+            row.group_code = svc.group_for_employee_on_day(emp, d)
+        return row
+
+    def _marks(emp: str, d: date):
+        return (
+            AttendanceMark.query
+            .filter_by(employee=emp, day=d)
+            .order_by(AttendanceMark.marked_at.asc())
+            .all()
+        )
+
+    def _day_info(emp: str, d: date):
+        row = _row(emp, d)
+        expected = svc.expected_times_for_employee(emp, d, row)
+        layout = svc.turn_layout(expected)
+        has_payload = svc.attendance_has_stored_payload(row)
+        return row, expected, layout, has_payload
+
+    def _mark(user, now, source: str):
+        """Registra la próxima marca del día. Devuelve (slot, error)."""
+        emp = (user.username or "").strip()
+        today = now.date()
+        _row0, expected, layout, _payload = _day_info(emp, today)
+        slots = planned_slots(expected, layout)
+        if not slots:
+            return None, "Hoy no tenés horario cargado. Avisale al encargado."
+        marks = _marks(emp, today)
+        nxt = choose_slot(slots, [m.slot for m in marks], expected, now)
+        if not nxt:
+            return None, "La jornada de hoy ya está completa."
+        last = marks[-1].marked_at if marks else None
+        if not can_mark(last, now):
+            return None, "Ya marcaste hace un momento. Esperá unos minutos."
+        try:
+            db.session.add(AttendanceMark(
+                user_id=user.id,
+                employee=emp,
+                day=today,
+                slot=nxt,
+                marked_at=now.replace(second=0, microsecond=0),
+                source=source,
+            ))
+            row = _get_or_create_row(emp, today)
+            setattr(row, nxt, now.strftime("%H:%M"))
+            if (row.novelty or "") in ("Inasistencia", "Delivery"):
+                row.novelty = None
+            db.session.commit()
+            return nxt, None
+        except Exception as ex:  # noqa: BLE001
+            db.session.rollback()
+            return None, f"No se pudo guardar la marca: {ex}"
+
+    # ------------------------------------------------------------------
+    # PC: horarios semanales, un horario por día
+    # ------------------------------------------------------------------
+    def _write_schedule(user_id: int, d: date, data: dict):
+        row = svc.weekly_schedule_for_user_day(user_id, d)
+        if row is None:
+            row = WeeklySchedule(employee_id=int(user_id), day=d)
+            db.session.add(row)
+        layout = (data.get("layout") or "").upper()
+        if layout == "OFF" or not any(data.get(f) for f in ("morning_in", "afternoon_in")):
+            layout = "OFF"
+        row.layout = layout
+        for field in ("morning_in", "morning_out", "afternoon_in", "afternoon_out"):
+            setattr(row, field, (data.get(field) or None) if layout != "OFF" else None)
+        return row
+
+    def _schedule_minutes(data: dict) -> int:
+        if (data.get("layout") or "").upper() == "OFF":
+            return 0
+        return svc.planned_minutes_from_expected(data)
+
+    # Horarios modelo que se crean la primera vez (el usuario puede agregar o borrar).
+    DEFAULT_TEMPLATES = (
+        ("Temprano Cortado", "07:25", "12:30", "16:55", "21:00"),
+        ("Temprano Corrido", "07:25", "16:35", "", ""),
+        ("Cortado", "07:55", "13:00", "16:55", "21:00"),
+        ("Corrido", "07:55", "17:05", "", ""),
+    )
+    tpl_ready = {"ok": False}
+
+    def _templates():
+        if not tpl_ready["ok"]:
+            ScheduleTemplate.__table__.create(bind=db.engine, checkfirst=True)
+            if ScheduleTemplate.query.count() == 0:
+                for i, (name, a, b, c, d) in enumerate(DEFAULT_TEMPLATES):
+                    db.session.add(ScheduleTemplate(name=name, in1=a, out1=b, in2=c or None, out2=d or None, sort=i))
+                db.session.commit()
+            tpl_ready["ok"] = True
+        return ScheduleTemplate.query.order_by(ScheduleTemplate.sort.asc(), ScheduleTemplate.id.asc()).all()
+
+    def _to_slots(i1: str, o1: str, i2: str, o2: str) -> tuple:
+        """Horario guardado (formato WeeklySchedule) -> turno 1 / turno 2 de la pantalla."""
+        return tuple((v or "").strip() for v in (i1, o1, i2, o2))
+
+    def _cell_slots(data: dict) -> tuple:
+        layout = (data.get("layout") or "").upper()
+        mi, mo = data.get("morning_in") or "", data.get("morning_out") or ""
+        ai, ao = data.get("afternoon_in") or "", data.get("afternoon_out") or ""
+        if layout == "OFF" or not (mi or ai):
+            return ("", "", "", "")
+        if mi and ai:
+            return _to_slots(mi, mo, ai, ao)
+        if mi:
+            return _to_slots(mi, mo, "", "")
+        return _to_slots(ai, ao, "", "")  # solo tarde
+
+    def _slots_to_data(i1: str, o1: str, i2: str, o2: str) -> dict:
+        """Turno 1 / turno 2 de la pantalla -> horario a guardar. Valida las horas."""
+        i1, o1, i2, o2 = _to_slots(i1, o1, i2, o2)
+        if not any((i1, o1, i2, o2)):
+            return {"layout": "OFF"}
+        if not (i1 and o1):
+            raise ValueError("Falta la entrada o la salida del turno 1.")
+        if bool(i2) != bool(o2):
+            raise ValueError("El turno 2 necesita entrada y salida (o dejalo vacío).")
+        if i2:
+            return svc.validate_schedule_times("CORTADO", i1, o1, i2, o2)
+        if svc.time_to_min(i1) is not None and svc.time_to_min(i1) >= 14 * 60:
+            # Turno solo de tarde: se guarda en los campos de la tarde, como antes.
+            check = svc.validate_schedule_times("CORRIDO", i1, o1)
+            return {"layout": "CORRIDO", "morning_in": "", "morning_out": "",
+                    "afternoon_in": check["morning_in"], "afternoon_out": check["morning_out"]}
+        return svc.validate_schedule_times("CORRIDO", i1, o1)
+
+    def _detect_template(slots: tuple, templates) -> str:
+        if not any(slots):
+            return "FRANCO"
+        for t in templates:
+            if _to_slots(t.in1, t.out1, t.in2, t.out2) == slots:
+                return str(t.id)
+        return "CUSTOM"
+
+    @app.route("/asistencia/horarios", methods=["GET", "POST"], endpoint="attendance_weekly_schedule")
+    @login_required
+    def attendance_schedule_grid():
+        today = local_today()
+        monday = _parse_week(request.args.get("week") or request.form.get("week"), today)
+        days = week_days(monday)
+        users = svc.collaborators(include_inactive=False)
+        templates = _templates()
+        msg = request.args.get("msg")
+        err = None
+
+        if request.method == "POST":
+            action = (request.form.get("action") or "save").strip()
+            try:
+                if action == "tpl_add":
+                    name = (request.form.get("tpl_name") or "").strip()[:60]
+                    if not name:
+                        raise ValueError("Poné un nombre al horario.")
+                    if any(t.name.casefold() == name.casefold() for t in templates):
+                        raise ValueError(f"Ya existe un horario llamado {name}.")
+                    data = _slots_to_data(request.form.get("tpl_in1"), request.form.get("tpl_out1"),
+                                          request.form.get("tpl_in2"), request.form.get("tpl_out2"))
+                    if data.get("layout") == "OFF":
+                        raise ValueError("Cargá al menos el turno 1.")
+                    s = _cell_slots(data)
+                    db.session.add(ScheduleTemplate(name=name, in1=s[0], out1=s[1], in2=s[2] or None,
+                                                    out2=s[3] or None,
+                                                    sort=max([t.sort for t in templates] or [0]) + 1))
+                    db.session.commit()
+                    return redirect(url_for("attendance_weekly_schedule", week=monday.isoformat(),
+                                            msg=f"Horario {name} agregado."))
+
+                if action == "tpl_delete":
+                    t = db.session.get(ScheduleTemplate, int(request.form.get("tpl_id") or 0))
+                    if t is not None:
+                        name = t.name
+                        db.session.delete(t)
+                        db.session.commit()
+                        return redirect(url_for("attendance_weekly_schedule", week=monday.isoformat(),
+                                                msg=f"Horario {name} borrado."))
+                    return redirect(url_for("attendance_weekly_schedule", week=monday.isoformat()))
+
+                if action == "copy_previous":
+                    copied = 0
+                    for u in users:
+                        for d in days:
+                            prev = svc.weekly_schedule_for_user_day(u.id, d - timedelta(days=7))
+                            if prev is not None:
+                                _write_schedule(u.id, d, svc._schedule_dict(prev))
+                                copied += 1
+                    db.session.commit()
+                    return redirect(url_for("attendance_weekly_schedule", week=monday.isoformat(),
+                                            msg=f"Se copiaron {copied} días de la semana anterior."))
+
+                for u in users:
+                    for d in days:
+                        suffix = f"{u.id}_{d.isoformat()}"
+                        if f"p_{suffix}" not in request.form:
+                            continue
+                        try:
+                            data = _slots_to_data(
+                                request.form.get(f"i1_{suffix}"), request.form.get(f"o1_{suffix}"),
+                                request.form.get(f"i2_{suffix}"), request.form.get(f"o2_{suffix}"),
+                            )
+                        except ValueError as ex:
+                            raise ValueError(f"{u.username} {DAY_NAMES[d.weekday()]} {d.strftime('%d/%m')}: {ex}")
+                        _write_schedule(u.id, d, data)
+                db.session.commit()
+                return redirect(url_for("attendance_weekly_schedule", week=monday.isoformat(),
+                                        msg="Horarios guardados."))
+            except Exception as ex:  # noqa: BLE001 - se muestra al usuario
+                db.session.rollback()
+                err = str(ex)
+
+        holiday_labels = {
+            "LABORABLE": "Feriado x2",
+            "MEDIO_DIA": "Feriado común",
+            "NO_LABORABLE": "Cerrado",
+        }
+        day_rows = []
+        for d in days:
+            hday = (svc.get_holiday_type(d) or "").upper().strip()
+            day_rows.append({
+                "label": f"{DAY_NAMES[d.weekday()]} {d.strftime('%d/%m')}",
+                "holiday": holiday_labels.get(hday, ""),
+            })
+
+        rows = []
+        has_draft = False
+        for u in users:
+            cells = []
+            total = 0
+            for d in days:
+                draft = svc.weekly_schedule_draft(u, d)
+                is_draft = draft.get("source") != "GUARDADO"
+                has_draft = has_draft or is_draft
+                slots = _cell_slots(draft)
+                minutes = _schedule_minutes(draft)
+                total += minutes
+                cells.append({
+                    "day": d.isoformat(),
+                    "code": _detect_template(slots, templates),
+                    "i1": slots[0], "o1": slots[1], "i2": slots[2], "o2": slots[3],
+                    "hours": (svc.fmt_minutes(minutes) if minutes else "Franco")
+                             + (" · Vacaciones" if svc.is_vacation(u.username, d) else ""),
+                    "draft": is_draft,
+                    "holiday": bool(day_rows[len(cells)]["holiday"]),
+                })
+            rows.append({
+                "id": u.id,
+                "username": u.username,
+                "cells": cells,
+                "total": svc.fmt_minutes(total),
+            })
+
+        return render_template_string(
+            SCHEDULE_HTML,
+            base_css=BASE_CSS,
+            monday=monday.isoformat(),
+            week_label=f"{monday.strftime('%d/%m/%Y')} al {(monday + timedelta(days=5)).strftime('%d/%m/%Y')}",
+            prev_week=(monday - timedelta(days=7)).isoformat(),
+            next_week=(monday + timedelta(days=7)).isoformat(),
+            this_week=week_monday(today).isoformat(),
+            days=day_rows,
+            rows=rows,
+            templates=templates,
+            templates_json=json.dumps({str(t.id): list(_to_slots(t.in1, t.out1, t.in2, t.out2)) for t in templates}),
+            has_draft=has_draft,
+            msg=msg,
+            err=err,
+        )
+
+    # ------------------------------------------------------------------
+    # PC: planilla semanal
+    # ------------------------------------------------------------------
+    @app.route("/asistencia/semana", methods=["GET", "POST"])
+    @login_required
+    def attendance_week():
+        _ensure_table()
+        today = local_today()
+        monday = _parse_week(request.args.get("week") or request.form.get("week"), today)
+        days = week_days(monday)
+        employees = svc.active_employee_names()
+        msg = request.args.get("msg")
+        err = None
+
+        if request.method == "POST" and (request.form.get("action") or "") == "save_week":
+            try:
+                changed = 0
+                for emp in employees:
+                    key = svc.emp_key(emp)
+                    for d in days:
+                        if d > today:
+                            continue
+                        value = (request.form.get(f"c_{key}_{d.isoformat()}") or "").strip()
+                        if not value or value == "KEEP":
+                            continue
+                        row, expected, layout, has_payload = _day_info(emp, d)
+                        if not planned_slots(expected, layout) and value == "OK" and not has_payload:
+                            continue  # franco: no hay nada que confirmar
+                        row = _get_or_create_row(emp, d)
+                        if value == "Examen" and (row.novelty or "") != "Examen":
+                            svc.validate_exam(emp, d, attendance_id=row.id)
+                        expected = svc.expected_times_for_employee(emp, d, row)
+                        layout = svc.turn_layout(expected)
+                        if apply_quick_choice(row, value, expected, layout) or not has_payload:
+                            changed += 1
+                db.session.commit()
+                return redirect(url_for(
+                    "attendance_week",
+                    week=monday.isoformat(),
+                    msg=f"Semana guardada. {changed} día(s) actualizados.",
+                ))
+            except Exception as ex:  # noqa: BLE001 - se muestra al usuario
+                db.session.rollback()
+                err = str(ex)
+
+        grid = []
+        pending_total = 0
+        for emp in employees:
+            key = svc.emp_key(emp)
+            cells = []
+            total_min = 0
+            pending = 0
+            for d in days:
+                row, expected, layout, has_payload = _day_info(emp, d)
+                slots = planned_slots(expected, layout)
+                marks = _marks(emp, d)
+                hday = (svc.get_holiday_type(d) or "").upper().strip()
+                future = d > today
+                cell = {
+                    "day": d.isoformat(),
+                    "field": f"c_{key}_{d.isoformat()}",
+                    "plan": plan_text(expected, layout),
+                    "marks": len(marks),
+                    "editable": False,
+                    "show_detail": not future,
+                    "choice": "OK",
+                    "novelty": (getattr(row, "novelty", None) or ""),
+                    "status": "",
+                    "st_css": "",
+                    "css": "",
+                }
+                if svc.is_half_shift_holiday_type(hday) or hday == "NO_LABORABLE":
+                    cell["css"] = "cell-hol"
+                on_vac = bool(slots) and _is_vacation(emp, d, row)
+                if on_vac and not has_payload:
+                    # Vacaciones cargadas en Configuración: no hace falta confirmar.
+                    minutes = svc.planned_minutes_from_expected(expected)
+                    if not future:
+                        total_min += minutes
+                    cell["status"] = f"{svc.fmt_minutes(minutes)} · Vacaciones"
+                    cell["st_css"] = "st-nov"
+                    cell["css"] = cell["css"] or "cell-vac"
+                elif future:
+                    cell["css"] = cell["css"] or "cell-future"
+                    cell["status"] = "Próximo"
+                elif not slots and not has_payload:
+                    cell["css"] = "cell-off"
+                    cell["status"] = "Franco"
+                    cell["show_detail"] = False
+                else:
+                    cell["editable"] = True
+                    cell["choice"] = current_choice(row, has_payload)
+                    if not has_payload:
+                        pending += 1
+                        cell["status"] = "Sin confirmar"
+                        cell["st_css"] = "st-pend"
+                    else:
+                        calc = svc.compute_work_minutes_and_flags(row)
+                        payable = int(calc.get("payable_min") or 0)
+                        total_min += payable
+                        warn = any(str(w).startswith("!") for w in calc.get("warnings") or [])
+                        nov = "Vacaciones" if on_vac else (row.novelty or "").strip()
+                        manual = bool(slots) and not marks and not nov
+                        tardy = svc.day_tardy_minutes(row, expected) if not nov else 0
+                        cell["status"] = (
+                            svc.fmt_minutes(payable)
+                            + (f" · {nov}" if nov else "")
+                            + (f" · {tardy} min tarde" if tardy else "")
+                            + (" · ✍ manual" if manual else "")
+                        )
+                        if tardy:
+                            warn = True
+                        cell["st_css"] = "st-warn" if warn else ("st-nov" if nov else "st-ok")
+                cells.append(cell)
+            pending_total += pending
+            grid.append({
+                "employee": emp,
+                "cells": cells,
+                "total": svc.fmt_minutes(total_min),
+                "pending": pending,
+            })
+
+        return render_template_string(
+            WEEK_HTML,
+            base_css=BASE_CSS,
+            monday=monday.isoformat(),
+            monday_txt=monday.strftime("%d/%m/%Y"),
+            prev_week=(monday - timedelta(days=7)).isoformat(),
+            next_week=(monday + timedelta(days=7)).isoformat(),
+            this_week=week_monday(today).isoformat(),
+            days=[{"label": f"{DAY_NAMES[d.weekday()]} {d.strftime('%d/%m')}"} for d in days],
+            grid=grid,
+            choices=QUICK_CHOICES,
+            pending=pending_total,
+            msg=msg,
+            err=err,
+        )
+
+    # ------------------------------------------------------------------
+    # Celular: marcar entrada / salida
+    # ------------------------------------------------------------------
+    @app.route("/m/asistencia", methods=["GET", "POST"])
+    @mobile_login_required
+    def m_attendance():
+        _ensure_table()
+        u = mobile_current_user()
+        emp = (u.username or "").strip()
+        now = local_now()
+        today = now.date()
+        msg = request.args.get("msg")
+        err = None
+
+        if u.role != "user":
+            err = "La marca de asistencia es solo para colaboradores."
+
+        row, expected, layout, _has_payload = _day_info(emp, today)
+        slots = planned_slots(expected, layout) if err is None else []
+        marks = _marks(emp, today)
+        nxt = choose_slot(slots, [m.slot for m in marks], expected, now)
+        token = session.get("m_qr_token") or ""
+        qr_ok = qr_token_valid(qr_secret, token, time.time())
+
+        if request.method == "POST" and err is None:
+            posted = (request.form.get("slot") or "").strip()
+            if not qr_ok:
+                err = "Escaneá el QR de la PC del local para marcar."
+            elif posted != nxt:
+                err = "Esa marca ya estaba hecha. Revisá la lista."
+            else:
+                slot, err = _mark(u, now, "QR")
+                if slot:
+                    session.pop("m_qr_token", None)
+                    return redirect(url_for(
+                        "m_attendance",
+                        msg=f"Listo: {SLOT_LABELS[slot].lower()} {now.strftime('%H:%M')}.",
+                    ))
+
+        return render_template_string(
+            M_ATT_HTML,
+            mobile_css=MOBILE_BASE_CSS,
+            u=u,
+            today_txt=f"{DAY_NAMES[today.weekday()]} {today.strftime('%d/%m/%Y')}",
+            now_txt=now.strftime("%H:%M"),
+            plan=plan_text(expected, layout),
+            slots=slots,
+            next_slot=nxt,
+            next_label=(SLOT_LABELS.get(nxt, "") or "").lower(),
+            marks=[{"label": SLOT_LABELS.get(m.slot, m.slot), "time": m.marked_at.strftime("%H:%M")} for m in marks],
+            qr_ok=qr_ok,
+            msg=msg,
+            err=err,
+        )
+
+    @app.route("/m/qr/<token>")
+    def m_qr_scan(token):
+        """Destino del QR: guarda el código y lleva a la pantalla de marca."""
+        if not qr_token_valid(qr_secret, token, time.time()):
+            session.pop("m_qr_token", None)
+            return redirect(url_for("m_attendance", msg="El QR venció. Escanealo de nuevo."))
+        session["m_qr_token"] = token
+        return redirect(url_for("m_attendance"))
+
+    # ------------------------------------------------------------------
+    # PC del local: pantalla con el QR y marca con PIN
+    # ------------------------------------------------------------------
+    def _screen_allowed() -> bool:
+        key = (request.args.get("k") or "").strip()
+        if qr_screen_key and key and hmac.compare_digest(key, qr_screen_key):
+            session["qr_screen"] = True
+        if session.get("qr_screen"):
+            return True
+        return bool(current_user and current_user())
+
+    def _public_base() -> str:
+        proto = (request.headers.get("X-Forwarded-Proto") or request.scheme or "http").split(",")[0].strip()
+        return f"{proto}://{request.host}"
+
+    @app.route("/asistencia/qr")
+    def attendance_qr_screen():
+        _ensure_table()
+        if not _screen_allowed():
+            return redirect(url_for("login", next=request.full_path))
+        # En la PC de desarrollo el celular no llega a 127.0.0.1: se ofrece el enlace para probar.
+        host = (request.host or "").split(":")[0]
+        test_link = (
+            url_for("m_qr_scan", token=qr_token(qr_secret, time.time()))
+            if host in ("127.0.0.1", "localhost")
+            else ""
+        )
+        return render_template_string(
+            QR_SCREEN_HTML,
+            msg=request.args.get("msg"),
+            err=request.args.get("err"),
+            test_link=test_link,
+        )
+
+    @app.route("/asistencia/qr/svg")
+    def attendance_qr_svg():
+        if not _screen_allowed():
+            return Response("", status=403)
+        token = qr_token(qr_secret, time.time())
+        url = _public_base() + url_for("m_qr_scan", token=token)
+        svg = qr_svg(url)
+        return Response(svg, mimetype="image/svg+xml", headers={"Cache-Control": "no-store"})
+
+    @app.route("/asistencia/qr/pin", methods=["GET", "POST"])
+    def attendance_qr_pin():
+        _ensure_table()
+        if not _screen_allowed():
+            return redirect(url_for("login", next=request.full_path))
+        if request.method == "POST":
+            fails = int(session.get("qr_pin_fails") or 0)
+            locked_until = float(session.get("qr_pin_lock") or 0)
+            if locked_until > time.time():
+                return redirect(url_for("attendance_qr_screen", err="Demasiados intentos. Esperá un minuto."))
+            pin = (request.form.get("pin") or "").strip()
+            user = find_user_by_pin(pin) if find_user_by_pin else None
+            if user is None or user.role != "user":
+                fails += 1
+                session["qr_pin_fails"] = fails
+                if fails >= 5:
+                    session["qr_pin_lock"] = time.time() + 60
+                    session["qr_pin_fails"] = 0
+                return redirect(url_for("attendance_qr_screen", err="PIN incorrecto."))
+            session["qr_pin_fails"] = 0
+            now = local_now()
+            slot, err = _mark(user, now, "PC_PIN")
+            if slot:
+                return redirect(url_for(
+                    "attendance_qr_screen",
+                    msg=f"{user.username}: {SLOT_LABELS[slot].lower()} {now.strftime('%H:%M')}",
+                ))
+            return redirect(url_for("attendance_qr_screen", err=f"{user.username}: {err}"))
+        return redirect(url_for("attendance_qr_screen"))
+
+    # ------------------------------------------------------------------
+    # PC: resumen de la quincena (base para liquidar sueldos)
+    # ------------------------------------------------------------------
+    def _day_tardy(row, expected) -> int:
+        if row is None or (row.novelty or "") in JUSTIFIED_NOVELTIES or (row.novelty or "") in ("Inasistencia", "Delivery"):
+            return 0
+        return svc.day_tardy_minutes(row, expected)
+
+    # ------------------------------------------------------------------
+    # Valor hora: base × (1 + 1% por año) × 1,20 si es supervisor
+    # ------------------------------------------------------------------
+    DEFAULT_BASE_RATE = 3079.0
+    SENIORITY_PCT = 0.01
+    SUPERVISOR_PCT = 0.20
+    pay_ready = {"ok": False}
+
+    def _pay_tables():
+        if not pay_ready["ok"]:
+            PayProfile.__table__.create(bind=db.engine, checkfirst=True)
+            PaySetting.__table__.create(bind=db.engine, checkfirst=True)
+            pay_ready["ok"] = True
+
+    def _base_rate() -> float:
+        _pay_tables()
+        s = db.session.get(PaySetting, "hour_rate_base")
+        try:
+            return float(s.value) if s else DEFAULT_BASE_RATE
+        except ValueError:
+            return DEFAULT_BASE_RATE
+
+    def _profiles() -> dict:
+        _pay_tables()
+        return {p.user_id: p for p in PayProfile.query.all()}
+
+    def _rate(base: float, profile) -> float:
+        years = int(getattr(profile, "seniority_years", 0) or 0)
+        sup = bool(getattr(profile, "is_supervisor", False))
+        return round(base * (1 + SENIORITY_PCT * years) * (1 + SUPERVISOR_PCT if sup else 1), 2)
+
+    def _money_txt(v: float) -> str:
+        return "$ " + f"{v:,.2f}".replace(",", "X").replace(".", ",").replace("X", ".")
+
+    def _is_vacation(emp: str, d: date, row) -> bool:
+        return bool(svc.is_vacation(emp, d) or (row is not None and (row.novelty or "") == "Vacaciones"))
+
+    def _fortnight_rows(users, start: date, end: date, today: date):
+        days = [start + timedelta(days=i) for i in range(13) if (start + timedelta(days=i)).weekday() != 6]
+        month_start = start.replace(day=1)
+        base = _base_rate()
+        profiles = _profiles()
+        rows = []
+        pending_total = 0
+        for u in users:
+            emp = (u.username or "").strip()
+            # Tardanzas del mes (o los dos meses que toca la quincena) hasta el fin del período.
+            tardy_days = []
+            d = month_start
+            while d <= end:
+                if d.weekday() != 6:
+                    r0 = _row(emp, d)
+                    if r0 is not None and svc.attendance_has_stored_payload(r0):
+                        exp0 = svc.expected_times_for_employee(emp, d, r0)
+                        if _day_tardy(r0, exp0) > 0:
+                            tardy_days.append(d)
+                d += timedelta(days=1)
+            discount_days = {x for x in tardy_discount_days(tardy_days) if start <= x <= end}
+
+            planned = payable = tardy_min = 0
+            worked_days = rp = sick = exam = absences = holiday_days = pending = vacation = 0
+            consumptions = 0
+            tardies = 0
+            for d in days:
+                row, expected, layout, has_payload = _day_info(emp, d)
+                slots = planned_slots(expected, layout)
+                if slots:
+                    planned += svc.planned_minutes_from_expected(expected)
+                if not has_payload:
+                    if slots and _is_vacation(emp, d, row):
+                        # Vacaciones cargadas en Configuración: se paga la jornada planificada.
+                        vacation += 1
+                        payable += svc.planned_minutes_from_expected(expected)
+                    elif slots and d <= today:
+                        pending += 1
+                    continue
+                calc = svc.compute_work_minutes_and_flags(row)
+                payable += int(calc.get("payable_min") or 0)
+                nov = (row.novelty or "").strip()
+                if _is_vacation(emp, d, row):
+                    vacation += 1
+                elif int(calc.get("total_worked_min") or 0) > 0 and nov not in ("Inasistencia", "Delivery", "Examen"):
+                    worked_days += 1
+                if nov == "Razones particulares":
+                    rp += int(row.novelty_minutes or 0)
+                elif nov == "Enfermedad":
+                    sick += int(row.novelty_minutes or 0)
+                elif nov == "Examen":
+                    exam += 1
+                elif nov == "Inasistencia":
+                    absences += 1
+                if (svc.get_holiday_type(d) or "").upper() == "LABORABLE":
+                    holiday_days += 1
+                t = _day_tardy(row, expected)
+                if t:
+                    tardies += 1
+                    tardy_min += t
+                if AttendanceConsumption is not None:
+                    consumptions += sum(
+                        int(c.amount or 0)
+                        for c in AttendanceConsumption.query.filter_by(attendance_id=row.id).all()
+                    )
+            discount = len(discount_days) * HALF_DAY_DISCOUNT_MIN
+            to_pay_min = max(0, payable - discount)
+            rate = _rate(base, profiles.get(u.id))
+            gross = int(round(to_pay_min / 60 * rate))
+            pending_total += pending
+            rows.append({
+                "employee": emp,
+                "days_worked": worked_days,
+                "planned": svc.fmt_minutes(planned),
+                "payable": svc.fmt_minutes(payable),
+                "tardies": tardies,
+                "tardy_min": tardy_min,
+                "discounts": len(discount_days),
+                "discount_txt": (f"−{svc.fmt_minutes(discount)}" if discount else "-"),
+                "to_pay": svc.fmt_minutes(to_pay_min),
+                "rp": svc.fmt_minutes(rp) if rp else "-",
+                "sick": svc.fmt_minutes(sick) if sick else "-",
+                "exam": exam or "-",
+                "vacation": vacation or "-",
+                "absences": absences or "-",
+                "holiday_days": holiday_days or "-",
+                "rate_txt": _money_txt(rate),
+                "gross": gross,
+                "consumptions": consumptions,
+                "net": gross - consumptions,
+                "pending": pending or "-",
+            })
+        return rows, pending_total
+
+    def _fortnight_period():
+        try:
+            ref = date.fromisoformat((request.args.get("fin") or "").strip()[:10])
+        except ValueError:
+            ref = local_today()
+        return fortnight_for(ref)
+
+    @app.route("/asistencia/quincena")
+    @login_required
+    def attendance_fortnight():
+        today = local_today()
+        start, end = _fortnight_period()
+        me = current_user() if current_user else None
+        is_admin = bool(me and me.role == "admin")
+        # Sólo colaboradores activos. Un admin ve a todos; un colaborador, sólo la suya.
+        # Para pagar a alguien dado de baja: restaurarlo, pagar y volver a eliminarlo.
+        users = svc.collaborators(include_inactive=False)
+        if not is_admin:
+            users = [u for u in users if me and u.id == me.id]
+        rows, pending_total = _fortnight_rows(users, start, end, today)
+
+        base = _base_rate()
+        profiles = _profiles()
+        profile_rows = [{
+            "id": u.id,
+            "name": u.username,
+            "years": int(getattr(profiles.get(u.id), "seniority_years", 0) or 0),
+            "supervisor": bool(getattr(profiles.get(u.id), "is_supervisor", False)),
+            "rate_txt": _money_txt(_rate(base, profiles.get(u.id))),
+        } for u in users] if is_admin else []
+
+        return render_template_string(
+            FORTNIGHT_HTML,
+            base_css=BASE_CSS,
+            start=start.isoformat(),
+            end=end.isoformat(),
+            start_txt=start.strftime("%d/%m/%Y"),
+            end_txt=end.strftime("%d/%m/%Y"),
+            prev_end=(end - timedelta(days=14)).isoformat(),
+            next_end=(end + timedelta(days=14)).isoformat(),
+            rows=rows,
+            pending_total=pending_total,
+            is_admin=is_admin,
+            base_rate=(f"{base:.2f}".rstrip("0").rstrip(".")),
+            profiles=profile_rows,
+        )
+
+    @app.route("/asistencia/quincena/valores", methods=["POST"])
+    @login_required
+    def attendance_pay_settings():
+        me = current_user() if current_user else None
+        if not me or me.role != "admin":
+            return Response("Solo administradores.", status=403)
+        _pay_tables()
+        fin = (request.form.get("fin") or "").strip()[:10]
+        raw = (request.form.get("base_rate") or "").strip().replace(",", ".")
+        try:
+            base = float(raw)
+            if base <= 0:
+                raise ValueError
+        except ValueError:
+            return redirect(url_for("attendance_fortnight", fin=fin))
+        s = db.session.get(PaySetting, "hour_rate_base")
+        if s is None:
+            db.session.add(PaySetting(key="hour_rate_base", value=str(base)))
+        else:
+            s.value = str(base)
+        profiles = _profiles()
+        for u in svc.collaborators(include_inactive=False):
+            try:
+                years = max(0, min(60, int((request.form.get(f"years_{u.id}") or "0").strip() or 0)))
+            except ValueError:
+                years = 0
+            sup = request.form.get(f"sup_{u.id}") == "1"
+            p = profiles.get(u.id)
+            if p is None:
+                db.session.add(PayProfile(user_id=u.id, seniority_years=years, is_supervisor=sup))
+            else:
+                p.seniority_years = years
+                p.is_supervisor = sup
+        db.session.commit()
+        return redirect(url_for("attendance_fortnight", fin=fin))
+
+    @app.route("/m/quincena")
+    @mobile_login_required
+    def m_my_fortnight():
+        _ensure_table()
+        u = mobile_current_user()
+        start, end = _fortnight_period()
+        rows, _pending = _fortnight_rows([u], start, end, local_today())
+        return render_template_string(
+            M_FORTNIGHT_HTML,
+            mobile_css=MOBILE_BASE_CSS,
+            start_txt=start.strftime("%d/%m/%Y"),
+            end_txt=end.strftime("%d/%m/%Y"),
+            prev_end=(end - timedelta(days=14)).isoformat(),
+            next_end=(end + timedelta(days=14)).isoformat(),
+            rows=rows,
+        )
+
+    @app.route("/m/mis-horas")
+    @mobile_login_required
+    def m_my_hours():
+        _ensure_table()
+        u = mobile_current_user()
+        emp = (u.username or "").strip()
+        today = local_today()
+        monday = _parse_week(request.args.get("week"), today)
+        rows = []
+        total = 0
+        for d in week_days(monday):
+            row, expected, layout, has_payload = _day_info(emp, d)
+            marks = _marks(emp, d)
+            hours = "-"
+            novelty = ""
+            if has_payload:
+                calc = svc.compute_work_minutes_and_flags(row)
+                payable = int(calc.get("payable_min") or 0)
+                total += payable
+                hours = svc.fmt_minutes(payable)
+                novelty = (row.novelty or "").strip()
+            elif d <= today and planned_slots(expected, layout):
+                hours = "Sin confirmar"
+            rows.append({
+                "label": f"{DAY_NAMES[d.weekday()]} {d.strftime('%d/%m')}",
+                "plan": plan_text(expected, layout),
+                "marks": " · ".join(m.marked_at.strftime("%H:%M") for m in marks),
+                "hours": hours,
+                "novelty": novelty,
+            })
+        return render_template_string(
+            M_HOURS_HTML,
+            mobile_css=MOBILE_BASE_CSS,
+            monday_txt=monday.strftime("%d/%m/%Y"),
+            prev_week=(monday - timedelta(days=7)).isoformat(),
+            next_week=(monday + timedelta(days=7)).isoformat(),
+            rows=rows,
+            total=svc.fmt_minutes(total),
+        )

@@ -3,6 +3,7 @@ from models.caja import CashExpense, Shift, ShiftClose
 from models.attendance import (
     Attendance,
     AttendanceConsumption,
+    AttendanceMark,
     CalendarDay,
     RotationConfig,
     WeeklySchedule,
@@ -27,6 +28,7 @@ __all__ = [
     "ShiftClose",
     "Attendance",
     "AttendanceConsumption",
+    "AttendanceMark",
     "RotationConfig",
     "WeeklySchedule",
     "Vacation",
