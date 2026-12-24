@@ -1,7 +1,7 @@
 """Rutas de carga rápida de asistencia (PC) y marcas desde el celular."""
 from __future__ import annotations
 
-from services.roles import manager_required
+from services.roles import can_manage_attendance as svc_can_manage, manager_required
 
 import hmac
 import json
@@ -98,6 +98,18 @@ WEEK_HTML = """
   Para tardanzas, razones particulares, enfermedad u horas distintas usá <b>Detalle</b>.
   {% if pending %}<div class="st-pend" style="margin-top:6px;">{{pending}} día(s) sin confirmar.</div>{% endif %}
 </div>
+{% if can_manage %}
+<details class="box">
+  <summary style="cursor:pointer;"><b>Confirmar de una vez los días anteriores sin cargar</b></summary>
+  <form method="post" style="margin-top:8px;" onsubmit="return confirm('¿Confirmar según horario todos los días sin cargar de ese rango?');">
+    <input type="hidden" name="action" value="confirm_past"><input type="hidden" name="week" value="{{ monday }}">
+    Desde <input type="date" name="from" value="{{ past_from }}" required>
+    hasta <input type="date" name="to" value="{{ past_to }}" required>
+    <button class="btn" type="submit">Confirmar según horario</button>
+    <div class="muted" style="margin-top:4px;">Solo toca los días <b>sin confirmar</b> con horario. No cambia marcas, novedades, vacaciones ni licencias.</div>
+  </form>
+</details>
+{% endif %}
 
 <div class="legend">
   <span class="st-pend">● Sin confirmar</span>
@@ -299,6 +311,11 @@ FORTNIGHT_HTML = """
   .pendbox{border-color:#e6b45b;background:#fff7e0;color:#5c3b00;}
   .pendbox ul{margin:6px 0 0 18px;padding:0;}
   .off{color:#888;text-decoration:line-through;}
+  .q tr.row-lic td{background:#f6f1ff;}
+  .q td .sub{display:block;font-size:11px;color:#6b3fa0;white-space:normal;}
+  .q details summary{cursor:pointer;}
+  .q details table{margin-top:4px;font-size:12px;border-collapse:collapse;}
+  .q details td{padding:2px 6px;border:0;text-align:left;}
   .nav{display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin:10px 0;}
   .legend{font-size:.85em;color:#555;margin:8px 0;}
   .back{display:inline-block;margin:6px 0 4px;padding:8px 14px;font-size:16px;font-weight:700;border:1px solid #bbb;border-radius:8px;background:#f4f4f4;color:#222;text-decoration:none;}
@@ -326,11 +343,11 @@ FORTNIGHT_HTML = """
   <tr>
     <th>Empleado</th><th>Días trab.</th><th>Hs planificadas</th><th>Hs pagables</th>
     <th>Tardanzas</th><th>Desc. tardanzas</th><th>Hs a pagar</th>
-    <th>RP</th><th>Enfermedad</th><th>Examen</th><th>Licencia</th><th>Vacac.</th><th>Inasist.</th><th>Feriado x2</th>
+    <th>RP</th><th>Licencias</th><th>Vacac.</th><th>Inasist.</th><th>Feriado x2</th>
     <th>$ x hs</th><th>Bruto</th><th>Consumos / adelantos</th><th>Neto</th><th>Sin confirmar</th>
   </tr>
   {% for r in rows %}
-  <tr>
+  <tr class="{{ 'row-lic' if r.on_leave else '' }}">
     <td class="emp">{{ r.employee }}</td>
     <td>{{ r.days_worked }}</td>
     <td>{{ r.planned }}</td>
@@ -345,12 +362,16 @@ FORTNIGHT_HTML = """
       </form>{% elif not r.discount_on %}<div style="font-size:12px;">no se aplica</div>{% endif %}
     {% else %}-{% endif %}</td>
     <td class="pay">{{ r.to_pay }}</td>
-    <td>{{ r.rp }}</td><td>{{ r.sick }}</td><td>{{ r.exam }}</td><td>{{ r.leave }}</td><td>{{ r.vacation }}</td>
+    <td>{{ r.rp }}</td>
+    <td>{% if r.lic_lines %}{% for l in r.lic_lines %}<span class="sub" style="color:#333;font-size:13px;">{{ l.value }}</span><span class="sub">{{ l.label }}</span>{% endfor %}{% else %}-{% endif %}</td>
+    <td>{{ r.vacation }}</td>
     <td class="{{ 'bad' if r.absences else '' }}">{{ r.absences }}</td>
     <td>{{ r.holiday_days }}</td>
     <td>{{ r.rate_txt }}</td>
     <td>{{ r.gross|money }}</td>
-    <td>{{ r.consumptions|money }}</td>
+    <td>{% if r.cons_items %}<details><summary>{{ r.consumptions|money }}</summary>
+      <table>{% for c in r.cons_items %}<tr><td>{{ c.day }}</td><td>{{ c.item }}</td><td>{{ c.amount|money }}</td></tr>{% endfor %}</table>
+    </details>{% else %}{{ r.consumptions|money }}{% endif %}</td>
     <td class="pay">{{ r.net|money }}</td>
     <td class="{{ 'pend' if r.pending else '' }}">{{ r.pending }}</td>
   </tr>
@@ -1049,6 +1070,38 @@ def register_attendance_quick_routes(
         msg = request.args.get("msg")
         err = None
 
+        if request.method == "POST" and (request.form.get("action") or "") == "confirm_past":
+            me = current_user() if current_user else None
+            if not svc_can_manage(me):
+                return Response("Solo admin o supervisor.", status=403)
+            try:
+                d0 = date.fromisoformat((request.form.get("from") or "")[:10])
+                d1 = min(date.fromisoformat((request.form.get("to") or "")[:10]), today - timedelta(days=1))
+                if d0 > d1:
+                    raise ValueError("El rango de fechas no es válido.")
+                if (d1 - d0).days > 120:
+                    raise ValueError("Elegí un rango de hasta 120 días.")
+                done = 0
+                d = d0
+                while d <= d1:
+                    if d.weekday() != 6:
+                        for emp in employees:
+                            row, expected, layout, has_payload = _day_info(emp, d)
+                            slots = planned_slots(expected, layout)
+                            if has_payload or not slots or _is_vacation(emp, d, row):
+                                continue
+                            row = _get_or_create_row(emp, d)
+                            expected = svc.expected_times_for_employee(emp, d, row)
+                            apply_quick_choice(row, "OK", expected, svc.turn_layout(expected))
+                            done += 1
+                    d += timedelta(days=1)
+                db.session.commit()
+                return redirect(url_for("attendance_week", week=monday.isoformat(),
+                                        msg=f"Listo: {done} día(s) confirmados según horario."))
+            except Exception as ex:  # noqa: BLE001
+                db.session.rollback()
+                err = str(ex)
+
         if request.method == "POST" and (request.form.get("action") or "") == "save_week":
             try:
                 changed = 0
@@ -1178,6 +1231,8 @@ def register_attendance_quick_routes(
             grid=grid,
             choices=QUICK_CHOICES,
             pending=pending_total,
+            past_from=(monday - timedelta(days=56)).isoformat(),
+            past_to=(monday - timedelta(days=1)).isoformat(),
             msg=msg,
             err=err,
         )
@@ -1406,16 +1461,21 @@ def register_attendance_quick_routes(
             consumptions = 0
             tardies = 0
             pending_days = []
+            cons_items = []
+            leave_by_reason = {}
             for d in days:
                 row, expected, layout, has_payload = _day_info(emp, d)
                 slots = planned_slots(expected, layout)
                 if slots:
                     planned += svc.planned_minutes_from_expected(expected)
                 if row is not None and row.id and AttendanceConsumption is not None:
-                    consumptions += sum(
-                        int(c.amount or 0)
-                        for c in AttendanceConsumption.query.filter_by(attendance_id=row.id).all()
-                    )
+                    for c in (AttendanceConsumption.query.filter_by(attendance_id=row.id)
+                              .order_by(AttendanceConsumption.idx.asc()).all()):
+                        amt = int(c.amount or 0)
+                        if not amt and not c.item:
+                            continue
+                        consumptions += amt
+                        cons_items.append({"day": d.strftime("%d/%m"), "item": c.item or "consumo", "amount": amt})
                 if not has_payload:
                     if slots and _is_vacation(emp, d, row):
                         # Vacaciones cargadas en Configuración: se paga la jornada planificada.
@@ -1440,6 +1500,10 @@ def register_attendance_quick_routes(
                     exam += 1
                 elif nov == "Licencia paga":
                     leave += 1
+                    why = (row.notes or "").strip()
+                    why = why[len("Licencia:"):].strip() if why.startswith("Licencia:") else "Licencia paga"
+                    why = (why.split("|")[0].strip() or "Licencia paga")[:40]
+                    leave_by_reason[why] = leave_by_reason.get(why, 0) + 1
                 elif nov == "Inasistencia":
                     absences += 1
                 if (svc.get_holiday_type(d) or "").upper() == "LABORABLE":
@@ -1469,6 +1533,13 @@ def register_attendance_quick_routes(
                 "discount_on": discount_on,
                 "discount_txt": (f"−{svc.fmt_minutes(discount)}" if discount else "-"),
                 "pending_days": pending_days,
+                "cons_items": cons_items,
+                "on_leave": bool(vacation or leave or sick or exam),
+                "lic_lines": (
+                    ([{"value": svc.fmt_minutes(sick), "label": "Enfermedad"}] if sick else [])
+                    + ([{"value": f"{exam} d", "label": "Examen"}] if exam else [])
+                    + [{"value": f"{n} d", "label": why.capitalize()} for why, n in leave_by_reason.items()]
+                ),
                 "to_pay": svc.fmt_minutes(to_pay_min),
                 "rp": svc.fmt_minutes(rp) if rp else "-",
                 "sick": svc.fmt_minutes(sick) if sick else "-",
