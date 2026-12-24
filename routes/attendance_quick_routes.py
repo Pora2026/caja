@@ -14,6 +14,7 @@ from models.attendance import PayProfile, PayRaise, PaySetting, ScheduleTemplate
 
 from services.attendance_quick_service import (
     HALF_DAY_DISCOUNT_MIN,
+    TARDIES_PER_DISCOUNT,
     JUSTIFIED_NOVELTIES,
     fortnight_for,
     tardy_discount_days,
@@ -290,11 +291,14 @@ FORTNIGHT_HTML = """
   body{max-width:1400px;}
   .q{width:100%;border-collapse:collapse;}
   .q th{position:sticky;top:0;background:#f4f4f4;z-index:1;padding:8px 6px;font-size:.9em;}
-  .q td{padding:7px 6px;border-bottom:1px solid #e3e3e3;text-align:center;}
-  .q td.emp{text-align:left;font-weight:700;}
-  .pay{font-weight:800;font-size:1.05em;}
-  .bad{color:#b42318;font-weight:700;}
-  .pend{color:#9a5b00;font-weight:700;}
+  .q td{padding:7px 6px;border-bottom:1px solid #e3e3e3;text-align:center;font-size:14px;white-space:nowrap;}
+  .q td.emp{text-align:left;}
+  .pay{background:#f3efff;}
+  .bad{color:#b42318;}
+  .pend{color:#9a5b00;}
+  .pendbox{border-color:#e6b45b;background:#fff7e0;color:#5c3b00;}
+  .pendbox ul{margin:6px 0 0 18px;padding:0;}
+  .off{color:#888;text-decoration:line-through;}
   .nav{display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin:10px 0;}
   .legend{font-size:.85em;color:#555;margin:8px 0;}
   .back{display:inline-block;margin:6px 0 4px;padding:8px 14px;font-size:16px;font-weight:700;border:1px solid #bbb;border-radius:8px;background:#f4f4f4;color:#222;text-decoration:none;}
@@ -312,11 +316,16 @@ FORTNIGHT_HTML = """
   <a class="btn" href="{{ url_for('attendance_fortnight') }}">Actual</a>
   <a class="btn" href="{{ url_for('attendance_fortnight', fin=next_end) }}">Quincena siguiente &gt;</a>
 </div>
-{% if pending_total %}<div class="box pend">Hay {{ pending_total }} día(s) sin confirmar. Confirmalos en la carga semanal antes de pagar.</div>{% endif %}
+{% if pending_total %}<div class="box pendbox">
+  <b>Hay {{ pending_total }} día(s) sin confirmar.</b> Son días ya pasados sin marcas ni carga, así que todavía no se pagan.
+  <ul>{% for r in rows if r.pending_days %}<li>{{ r.employee }}: {{ r.pending_days|join(', ') }}</li>{% endfor %}</ul>
+  <div style="margin-top:6px;">Cómo se confirman: abrí la <a href="{{ url_for('attendance_week', week=start) }}"><b>Carga semanal</b></a>,
+  elegí en cada día "Según horario" (o la novedad que corresponda) y tocá <b>Guardar semana</b>.</div>
+</div>{% endif %}
 <table class="q">
   <tr>
     <th>Empleado</th><th>Días trab.</th><th>Hs planificadas</th><th>Hs pagables</th>
-    <th>Tardanzas</th><th>Desc. ½ día</th><th>Hs a pagar</th>
+    <th>Tardanzas</th><th>Desc. tardanzas</th><th>Hs a pagar</th>
     <th>RP</th><th>Enfermedad</th><th>Examen</th><th>Licencia</th><th>Vacac.</th><th>Inasist.</th><th>Feriado x2</th>
     <th>$ x hs</th><th>Bruto</th><th>Consumos / adelantos</th><th>Neto</th><th>Sin confirmar</th>
   </tr>
@@ -327,7 +336,14 @@ FORTNIGHT_HTML = """
     <td>{{ r.planned }}</td>
     <td>{{ r.payable }}</td>
     <td class="{{ 'bad' if r.tardies else '' }}">{{ r.tardies }}{% if r.tardy_min %} ({{ r.tardy_min }} min){% endif %}</td>
-    <td class="{{ 'bad' if r.discounts else '' }}">{{ r.discount_txt }}</td>
+    <td>{% if r.discount_due %}
+      <span class="{{ 'bad' if r.discount_on else 'off' }}">−{{ r.discount_due_txt }}</span>
+      {% if is_admin %}<form method="post" action="{{ url_for('attendance_pay_settings') }}" style="margin:0;">
+        <input type="hidden" name="fin" value="{{ end }}"><input type="hidden" name="action" value="disc_toggle">
+        <input type="hidden" name="uid" value="{{ r.uid }}">
+        <label style="font-size:12px;"><input type="checkbox" onchange="this.form.submit()" {% if r.discount_on %}checked{% endif %}> aplicar</label>
+      </form>{% elif not r.discount_on %}<div style="font-size:12px;">no se aplica</div>{% endif %}
+    {% else %}-{% endif %}</td>
     <td class="pay">{{ r.to_pay }}</td>
     <td>{{ r.rp }}</td><td>{{ r.sick }}</td><td>{{ r.exam }}</td><td>{{ r.leave }}</td><td>{{ r.vacation }}</td>
     <td class="{{ 'bad' if r.absences else '' }}">{{ r.absences }}</td>
@@ -385,7 +401,8 @@ FORTNIGHT_HTML = """
 </div>
 {% endif %}
 <div class="legend">
-  <b>Hs a pagar</b> = Hs pagables − descuento por tardanzas (½ día = 4:35 cada 3 tardanzas en el mes).
+  <b>Desc. tardanzas</b>: con 3 tardanzas o más en la quincena se descuenta ½ día (4:35) por cada 3. El admin puede destildar "aplicar" para no descontarlo esa quincena.
+  <b>Hs a pagar</b> = Hs pagables − descuento por tardanzas.
   Las tardanzas cuentan desde la hora planificada + 5 min; una tardanza justificada con RP no cuenta.
   Las horas de más se pagan solo si están justificadas.
   <b>Bruto</b> = Hs a pagar × $ x hs. <b>Neto</b> = Bruto - consumos - adelantos (los adelantos se cargan como consumo).
@@ -1367,17 +1384,16 @@ def register_attendance_quick_routes(
         if years is None:
             years = int(getattr(profile, "seniority_years", 0) or 0)
         sup = bool(getattr(profile, "is_supervisor", False))
-        return round(base * (1 + SENIORITY_PCT * years) * (1 + SUPERVISOR_PCT if sup else 1), 2)
+        return float(round(base * (1 + SENIORITY_PCT * years) * (1 + SUPERVISOR_PCT if sup else 1)))
 
     def _money_txt(v: float) -> str:
-        return "$ " + f"{v:,.2f}".replace(",", "X").replace(".", ",").replace("X", ".")
+        return "$ " + f"{round(v):,.0f}".replace(",", ".")
 
     def _is_vacation(emp: str, d: date, row) -> bool:
         return bool(svc.is_vacation(emp, d) or (row is not None and (row.novelty or "") == "Vacaciones"))
 
     def _fortnight_rows(users, start: date, end: date, today: date):
         days = [start + timedelta(days=i) for i in range(13) if (start + timedelta(days=i)).weekday() != 6]
-        month_start = start.replace(day=1)
         base = _base_rate(end)
         profiles = _profiles()
         hires = _hire_dates()
@@ -1385,23 +1401,11 @@ def register_attendance_quick_routes(
         pending_total = 0
         for u in users:
             emp = (u.username or "").strip()
-            # Tardanzas del mes (o los dos meses que toca la quincena) hasta el fin del período.
-            tardy_days = []
-            d = month_start
-            while d <= end:
-                if d.weekday() != 6:
-                    r0 = _row(emp, d)
-                    if r0 is not None and svc.attendance_has_stored_payload(r0):
-                        exp0 = svc.expected_times_for_employee(emp, d, r0)
-                        if _day_tardy(r0, exp0) > 0:
-                            tardy_days.append(d)
-                d += timedelta(days=1)
-            discount_days = {x for x in tardy_discount_days(tardy_days) if start <= x <= end}
-
             planned = payable = tardy_min = 0
             worked_days = rp = sick = exam = leave = absences = holiday_days = pending = vacation = 0
             consumptions = 0
             tardies = 0
+            pending_days = []
             for d in days:
                 row, expected, layout, has_payload = _day_info(emp, d)
                 slots = planned_slots(expected, layout)
@@ -1419,6 +1423,7 @@ def register_attendance_quick_routes(
                         payable += svc.planned_minutes_from_expected(expected)
                     elif slots and d <= today:
                         pending += 1
+                        pending_days.append(d.strftime("%d/%m"))
                     continue
                 calc = svc.compute_work_minutes_and_flags(row)
                 payable += int(calc.get("payable_min") or 0)
@@ -1443,7 +1448,9 @@ def register_attendance_quick_routes(
                 if t:
                     tardies += 1
                     tardy_min += t
-            discount = len(discount_days) * HALF_DAY_DISCOUNT_MIN
+            discount_due = (tardies // TARDIES_PER_DISCOUNT) * HALF_DAY_DISCOUNT_MIN
+            discount_on = discount_due > 0 and db.session.get(PaySetting, f"nodisc_{u.id}_{end.isoformat()}") is None
+            discount = discount_due if discount_on else 0
             to_pay_min = max(0, payable - discount)
             rate = _rate(base, profiles.get(u.id), _years_at(profiles.get(u.id), hires.get(u.id), end))
             gross = int(round(to_pay_min / 60 * rate))
@@ -1455,12 +1462,18 @@ def register_attendance_quick_routes(
                 "payable": svc.fmt_minutes(payable),
                 "tardies": tardies,
                 "tardy_min": tardy_min,
-                "discounts": len(discount_days),
+                "uid": u.id,
+                "discounts": discount_due // HALF_DAY_DISCOUNT_MIN if discount_on else 0,
+                "discount_due": discount_due,
+                "discount_due_txt": svc.fmt_minutes(discount_due) if discount_due else "",
+                "discount_on": discount_on,
                 "discount_txt": (f"−{svc.fmt_minutes(discount)}" if discount else "-"),
+                "pending_days": pending_days,
                 "to_pay": svc.fmt_minutes(to_pay_min),
                 "rp": svc.fmt_minutes(rp) if rp else "-",
                 "sick": svc.fmt_minutes(sick) if sick else "-",
                 "exam": exam or "-",
+                "leave": leave or "-",
                 "vacation": vacation or "-",
                 "absences": absences or "-",
                 "holiday_days": holiday_days or "-",
@@ -1539,6 +1552,16 @@ def register_attendance_quick_routes(
         _pay_tables()
         fin = (request.form.get("fin") or "").strip()[:10]
         action = (request.form.get("action") or "").strip()
+        if action == "disc_toggle":
+            uid = int(request.form.get("uid") or 0)
+            key = f"nodisc_{uid}_{fin}"
+            s = db.session.get(PaySetting, key)
+            if s is None:
+                db.session.add(PaySetting(key=key, value="1"))
+            else:
+                db.session.delete(s)
+            db.session.commit()
+            return redirect(url_for("attendance_fortnight", fin=fin))
         if action == "raise_add":
             try:
                 eff = date.fromisoformat((request.form.get("raise_date") or "").strip())
