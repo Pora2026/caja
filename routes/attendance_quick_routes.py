@@ -1489,6 +1489,11 @@ def register_attendance_quick_routes(
     def _money_txt(v: float) -> str:
         return "$ " + f"{round(v):,.0f}".replace(",", ".")
 
+    def leave_label(notes) -> str:
+        why = (notes or "").strip()
+        why = why[len("Licencia:"):].strip() if why.startswith("Licencia:") else "Licencia paga"
+        return (why.split("|")[0].strip() or "Licencia paga")[:30].capitalize()
+
     def _is_vacation(emp: str, d: date, row) -> bool:
         return bool(svc.is_vacation(emp, d) or (row is not None and (row.novelty or "") == "Vacaciones"))
 
@@ -1509,10 +1514,14 @@ def register_attendance_quick_routes(
             cons_items = []
             leave_by_reason = {}
             hol = {"LABORABLE": 0, "MEDIO_DIA": 0, "NO_LABORABLE": 0}
+            cal = []
             for d in days:
                 hday = (svc.get_holiday_type(d) or "").upper().strip()
                 row, expected, layout, has_payload = _day_info(emp, d)
                 slots = planned_slots(expected, layout)
+                cell = {"date": d, "kind": "", "hours": "", "times": "", "tags": []}
+                cal.append(cell)
+                day_cons = 0
                 if slots:
                     planned += svc.planned_minutes_from_expected(expected)
                 if row is not None and row.id and AttendanceConsumption is not None:
@@ -1522,19 +1531,31 @@ def register_attendance_quick_routes(
                         if not amt and not c.item:
                             continue
                         consumptions += amt
+                        day_cons += amt
                         cons_items.append({"day": d.strftime("%d/%m"), "item": c.item or "consumo", "amount": amt})
                 if not has_payload:
                     if slots and _is_vacation(emp, d, row):
                         # Vacaciones cargadas en Configuración: se paga la jornada planificada.
                         vacation += 1
                         payable += svc.planned_minutes_from_expected(expected)
+                        cell.update(kind="lic", hours=svc.fmt_minutes(svc.planned_minutes_from_expected(expected)),
+                                    tags=["Vacaciones"])
                     elif slots and hday == "NO_LABORABLE":
                         # Local cerrado: no se trabaja y se paga la jornada del horario.
                         hol["NO_LABORABLE"] += 1
                         payable += svc.planned_minutes_from_expected(expected)
+                        cell.update(kind="hol", hours=svc.fmt_minutes(svc.planned_minutes_from_expected(expected)),
+                                    tags=["Feriado, cerrado"])
                     elif slots and d <= today:
                         pending += 1
                         pending_days.append(d.strftime("%d/%m"))
+                        cell.update(kind="pend", tags=["Sin confirmar"])
+                    elif not slots:
+                        cell.update(kind="off", tags=["Franco"])
+                    else:
+                        cell.update(kind="future", times=plan_text(expected, layout))
+                    if day_cons:
+                        cell["tags"].append(_money_txt(day_cons))
                     continue
                 calc = svc.compute_work_minutes_and_flags(row)
                 payable += int(calc.get("payable_min") or 0)
@@ -1565,6 +1586,38 @@ def register_attendance_quick_routes(
                 if t:
                     tardies += 1
                     tardy_min += t
+                parts = [f"{a}-{b}" for a, b in ((row.morning_in, row.morning_out), (row.afternoon_in, row.afternoon_out))
+                         if a or b]
+                cell["hours"] = svc.fmt_minutes(int(calc.get("payable_min") or 0))
+                cell["times"] = " / ".join(f"{(x or '?')}" for x in parts) or plan_text(expected, layout)
+                if _is_vacation(emp, d, row):
+                    cell["kind"] = "lic"
+                    cell["tags"].append("Vacaciones")
+                elif nov in ("Licencia paga", "Enfermedad", "Examen", "Razones particulares"):
+                    cell["kind"] = "lic"
+                    label = nov
+                    if nov == "Licencia paga":
+                        label = leave_label(row.notes)
+                    elif row.novelty_minutes and nov in ("Enfermedad", "Razones particulares"):
+                        label = f"{nov} {svc.fmt_minutes(int(row.novelty_minutes))}"
+                    cell["tags"].append(label)
+                elif nov == "Inasistencia":
+                    cell["kind"] = "abs"
+                    cell["tags"].append("Inasistencia")
+                elif nov:
+                    cell["tags"].append(nov)
+                if t:
+                    cell["kind"] = cell["kind"] or "tardy"
+                    cell["tags"].append(f"Tarde {t} min")
+                if hday == "LABORABLE":
+                    cell["kind"] = cell["kind"] or "hol"
+                    cell["tags"].append("Feriado x2")
+                elif hday == "MEDIO_DIA":
+                    cell["kind"] = cell["kind"] or "hol"
+                    cell["tags"].append("Feriado común")
+                cell["kind"] = cell["kind"] or "ok"
+                if day_cons:
+                    cell["tags"].append(_money_txt(day_cons))
             discount_due = (tardies // TARDIES_PER_DISCOUNT) * HALF_DAY_DISCOUNT_MIN
             discount_on = discount_due > 0 and db.session.get(PaySetting, f"nodisc_{u.id}_{end.isoformat()}") is None
             discount = discount_due if discount_on else 0
@@ -1587,6 +1640,7 @@ def register_attendance_quick_routes(
                 "discount_txt": (f"−{svc.fmt_minutes(discount)}" if discount else "-"),
                 "pending_days": pending_days,
                 "cons_items": cons_items,
+                "calendar": cal,
                 "on_leave": bool(vacation or leave or sick or exam),
                 "hol_lines": [
                     {"value": f"{n} d", "label": lbl} for key_, lbl in
