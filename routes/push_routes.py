@@ -20,7 +20,7 @@ M_MANIFEST = json.dumps({
     ],
 }, ensure_ascii=False)
 
-from services.push_service import get_keys, push_to_users, save_subscription
+from services.push_service import get_keys, push_to_users, save_subscription, send_test
 from services.roles import can_manage_attendance
 
 SW_JS = """
@@ -89,5 +89,9 @@ def register_push_routes(app, *, mobile_login_required, mobile_current_user, req
     def m_push_test():
         if not can_manage_attendance(mobile_current_user()):
             abort(403)
-        push_to_users([mobile_current_user().id], "Prueba de aviso", "Los avisos de PORA funcionan en este celular.", "/m/menu")
-        return jsonify({"ok": True})
+        results = send_test(mobile_current_user().id)
+        if not results:
+            return jsonify({"ok": False, "msg": "Este usuario no tiene celulares con avisos activados. Tocá 'Activar avisos'."})
+        ok = sum(1 for _k, r in results if r == "ok")
+        detail = ", ".join(f"{k}: {r}" for k, r in results)
+        return jsonify({"ok": ok > 0, "msg": f"Enviado a {ok} de {len(results)} celular(es). {detail}"})

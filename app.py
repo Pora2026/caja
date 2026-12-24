@@ -792,10 +792,16 @@ M_MENU_HTML = """
         {% endif %}
         <details id="install-help" class="muted" style="display:none;border:1px dashed rgba(255,255,255,.25);border-radius:14px;padding:10px 12px;">
           <summary style="cursor:pointer;font-size:14px;color:#fff;">📲 Instalar PORA en este celular</summary>
-          <ol style="margin:8px 0 0 18px;padding:0;line-height:1.5;">
+          <ol id="help-android" style="margin:8px 0 0 18px;padding:0;line-height:1.5;">
             <li>Tocá los 3 puntos ⋮ de Chrome, arriba a la derecha.</li>
             <li>Tocá <b>Instalar app</b> o <b>Agregar a la pantalla principal</b>.</li>
             <li>Si dice <b>Abrir app</b>, ya está instalada: buscá el ícono PORA.</li>
+          </ol>
+          <ol id="help-ios" style="display:none;margin:8px 0 0 18px;padding:0;line-height:1.5;">
+            <li>Abrí esta página en <b>Safari</b> (no en Chrome).</li>
+            <li>Tocá el botón <b>Compartir</b> (el cuadrado con la flecha hacia arriba).</li>
+            <li>Bajá y tocá <b>Agregar a pantalla de inicio</b>, después <b>Agregar</b>.</li>
+            <li>Abrí PORA desde ese ícono. Los avisos solo andan así.</li>
           </ol>
         </details>
         <script>
@@ -803,6 +809,10 @@ M_MENU_HTML = """
           var standalone = window.matchMedia('(display-mode: standalone)').matches || navigator.standalone;
           if(!standalone && !document.getElementById('install-app')){
             var h=document.getElementById('install-help'); if(h){h.style.display='block';}
+            if(/iPhone|iPad|iPod/.test(navigator.userAgent)){
+              document.getElementById('help-android').style.display='none';
+              document.getElementById('help-ios').style.display='block';
+            }
           }
         }, 2500);
         </script>
@@ -823,7 +833,12 @@ M_MENU_HTML = """
           <script>
 (function(){
  var btn=document.getElementById('push-btn'),tst=document.getElementById('push-test'),msg=document.getElementById('push-msg');
- if(!btn||!('serviceWorker' in navigator)||!('PushManager' in window)){return;}
+ if(!btn||!('serviceWorker' in navigator)||!('PushManager' in window)){
+  if(msg && /iPhone|iPad|iPod/.test(navigator.userAgent)){
+   msg.textContent='En iPhone, los avisos se activan desde la app: instalá PORA con Safari (ver arriba) y abrila desde el ícono.';
+  }
+  return;
+ }
  btn.style.display='block'; tst.style.display='block';
  function b64(s){var p='='.repeat((4-s.length%4)%4),b=(s+p).replace(/-/g,'+').replace(/_/g,'/'),r=atob(b),o=new Uint8Array(r.length);for(var i=0;i<r.length;i++){o[i]=r.charCodeAt(i);}return o;}
  function say(t){msg.textContent=t;}
@@ -839,7 +854,7 @@ M_MENU_HTML = """
     }).then(function(r){return r.json();}).then(function(j){say(j.ok?'Listo: vas a recibir los avisos en este celular.':'No se pudo activar.');});
    }).catch(function(e){say('Error: '+e.message);});
   };
-  tst.onclick=function(){fetch('/m/push/test',{method:'POST',credentials:'same-origin'}).then(function(){say('Prueba enviada. Tiene que llegar en unos segundos.');});};
+  tst.onclick=function(){say('Enviando...');fetch('/m/push/test',{method:'POST',credentials:'same-origin'}).then(function(r){return r.json();}).then(function(j){say(j.msg||(j.ok?'Prueba enviada.':'No se pudo enviar.'));}).catch(function(e){say('Error: '+e.message);});};
  });
 })();
           </script>

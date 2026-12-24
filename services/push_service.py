@@ -7,6 +7,7 @@ from __future__ import annotations
 import base64
 import json
 import logging
+import os
 import threading
 
 from flask import current_app
@@ -15,7 +16,15 @@ from extensions import db
 from models.push import PushKey, PushSubscription
 
 log = logging.getLogger(__name__)
-CONTACT = "mailto:avisos@pora.invalid"
+
+
+def _contact() -> str:
+    """Contacto VAPID. Apple (iPhone) rechaza direcciones inventadas como '.invalid',
+    así que se usa la dirección pública de la app que Render pone en RENDER_EXTERNAL_URL."""
+    value = (os.environ.get("PUSH_CONTACT") or os.environ.get("RENDER_EXTERNAL_URL") or "").strip()
+    if value.startswith(("https://", "mailto:")):
+        return value.rstrip("/")
+    return "https://caja-l0fc.onrender.com"
 _ready = {"ok": False}
 
 
@@ -70,12 +79,14 @@ def save_subscription(user_id: int, info: dict) -> None:
     db.session.commit()
 
 
-def _send_all(app, subs, private_key, payload) -> None:
+def _send_all(app, subs, private_key, payload) -> list:
+    """Envía a cada suscripción. Devuelve [(tipo de celular, 'ok' o el error)]."""
+    results = []
     try:
         from pywebpush import WebPushException, webpush
     except ImportError:
         log.warning("pywebpush no esta instalado: avisos push apagados.")
-        return
+        return [("-", "falta la librería pywebpush en el servidor")]
     dead = []
     for sub_id, endpoint, p256dh, auth in subs:
         try:
@@ -83,21 +94,49 @@ def _send_all(app, subs, private_key, payload) -> None:
                 subscription_info={"endpoint": endpoint, "keys": {"p256dh": p256dh, "auth": auth}},
                 data=payload,
                 vapid_private_key=private_key,
-                vapid_claims={"sub": CONTACT},
+                vapid_claims={"sub": _contact()},
                 ttl=3600,
                 timeout=8,
+                headers={"Urgency": "high"},
             )
+            results.append((_kind(endpoint), "ok"))
         except WebPushException as ex:
-            status = getattr(getattr(ex, "response", None), "status_code", None)
+            resp = getattr(ex, "response", None)
+            status = getattr(resp, "status_code", None)
+            detail = (getattr(resp, "text", "") or "")[:120]
             if status in (404, 410):
                 dead.append(sub_id)
-            log.warning("Push no enviado (%s)", status)
+            log.warning("Push no enviado (%s) %s %s", status, _kind(endpoint), detail)
+            results.append((_kind(endpoint), f"error {status} {detail}".strip()))
         except Exception as ex:  # noqa: BLE001
             log.warning("Push no enviado: %s", type(ex).__name__)
+            results.append((_kind(endpoint), type(ex).__name__))
     if dead:
         with app.app_context():
             PushSubscription.query.filter(PushSubscription.id.in_(dead)).delete(synchronize_session=False)
             db.session.commit()
+    return results
+
+
+def _kind(endpoint: str) -> str:
+    if "push.apple.com" in endpoint:
+        return "iPhone"
+    if "googleapis.com" in endpoint or "fcm" in endpoint:
+        return "Android"
+    return "otro"
+
+
+def send_test(user_id: int) -> list:
+    """Prueba sincrónica: manda al celular del usuario y devuelve qué pasó."""
+    ensure_tables()
+    subs = [(s.id, s.endpoint, s.p256dh, s.auth)
+            for s in PushSubscription.query.filter_by(user_id=user_id).all()]
+    if not subs:
+        return []
+    private_key, _public = get_keys()
+    payload = json.dumps({"title": "Prueba de aviso", "body": "Los avisos de PORA funcionan en este celular.",
+                          "url": "/m/menu"})
+    return _send_all(current_app._get_current_object(), subs, private_key, payload)
 
 
 def push_to_admins(title: str, body: str, url: str) -> None:
