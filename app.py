@@ -854,7 +854,7 @@ M_MENU_HTML = """
     }).then(function(r){return r.json();}).then(function(j){say(j.ok?'Listo: vas a recibir los avisos en este celular.':'No se pudo activar.');});
    }).catch(function(e){say('Error: '+e.message);});
   };
-  tst.onclick=function(){fetch('/m/push/test',{method:'POST',credentials:'same-origin'}).then(function(){say('Prueba enviada. Tiene que llegar en unos segundos.');});};
+  tst.onclick=function(){say('Enviando...');fetch('/m/push/test',{method:'POST',credentials:'same-origin'}).then(function(r){return r.json();}).then(function(j){say(j.msg||(j.ok?'Prueba enviada.':'No se pudo enviar.'));}).catch(function(e){say('Error: '+e.message);});};
  });
 })();
           </script>
