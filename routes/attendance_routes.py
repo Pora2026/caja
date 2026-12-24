@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from services.roles import manager_required
+
 from datetime import date, timedelta
 from typing import Optional
 
@@ -728,6 +730,50 @@ ATTENDANCE_DETAIL_HTML = """
     <div style="margin-top:6px;"><b>Horas trabajadas:</b> {{worked_time}}</div>
   </div>
 
+  {% if msg %}<div class="box" style="margin-top:12px;border-color:#7ad2a4;background:#dff5e6;"><b>{{msg}}</b></div>{% endif %}
+
+  <details class="box" style="margin-top:12px;border-color:#5a2ca0;" {% if err %}open{% endif %}>
+    <summary style="cursor:pointer;font-size:16px;"><b>✏️ Cambiar el horario de este día</b></summary>
+    <div class="muted" style="margin:6px 0 10px;">Solo cambia el {{d}} de {{employee}}. Para toda la semana, usá
+      <a href="{{ url_for('attendance_weekly_schedule', week=d) }}">Horarios semanales</a>.</div>
+    <form method="post" action="{{ url_for('attendance_day_schedule') }}" id="day-sched">
+      <input type="hidden" name="d" value="{{d}}">
+      <input type="hidden" name="employee" value="{{employee}}">
+      <div class="detail-grid">
+        <div class="field">
+          <label class="muted">1. Elegí un horario guardado</label>
+          <select id="tpl-pick">
+            <option value="">(a mano)</option>
+            {% for t in schedule_templates %}<option value="{{ loop.index0 }}">{{ t.name }}</option>{% endfor %}
+            <option value="F">Franco</option>
+          </select>
+        </div>
+      </div>
+      <div class="muted" style="margin:10px 0 4px;">2. Revisá o cambiá las horas (el turno 2 queda vacío si es corrido)</div>
+      <div class="detail-grid">
+        <div class="field"><label class="muted">Turno 1 entra</label><input type="time" name="i1" value="{{ day_slots[0] }}"></div>
+        <div class="field"><label class="muted">Turno 1 sale</label><input type="time" name="o1" value="{{ day_slots[1] }}"></div>
+        <div class="field"><label class="muted">Turno 2 entra</label><input type="time" name="i2" value="{{ day_slots[2] }}"></div>
+        <div class="field"><label class="muted">Turno 2 sale</label><input type="time" name="o2" value="{{ day_slots[3] }}"></div>
+      </div>
+      <div class="field" style="margin-top:10px;">
+        <label class="muted">3. Motivo (obligatorio)</label>
+        <input style="width:100%;" name="reason" maxlength="150" required placeholder="Ej.: cubre a Pato / víspera de Navidad">
+      </div>
+      <button class="btn" type="submit" style="margin-top:10px;">Guardar horario del día</button>
+    </form>
+    <script>
+    (function(){
+      var t={{ schedule_templates|tojson }}, f=document.getElementById('day-sched'), s=document.getElementById('tpl-pick');
+      s.onchange=function(){
+        var v=s.value; if(v===''){return;}
+        var x=(v==='F')?['','','','']:t[+v].slots;
+        ['i1','o1','i2','o2'].forEach(function(n,i){ f.elements[n].value=x[i]||''; });
+      };
+    })();
+    </script>
+  </details>
+
   <form method="post" style="margin-top:14px;">
     <input type="hidden" name="d" value="{{d}}">
     <input type="hidden" name="employee" value="{{employee}}">
@@ -904,6 +950,7 @@ def register_attendance_routes(
 
     @app.route('/asistencia/config', methods=['GET', 'POST'])
     @login_required
+    @manager_required
     def att_config():
         err = None
         msg = None
@@ -1035,6 +1082,7 @@ def register_attendance_routes(
     # la grilla por día de attendance_quick_routes; queda accesible por las dudas.
     @app.route('/asistencia/horarios-anterior', methods=['GET', 'POST'])
     @login_required
+    @manager_required
     def attendance_weekly_schedule_old():
         raw_week = (
             request.args.get('week')
@@ -1163,6 +1211,7 @@ def register_attendance_routes(
 
     @app.route('/asistencia', methods=['GET', 'POST'])
     @login_required
+    @manager_required
     def asistencia():
         day_obj, d = parse_day_param(request.args.get('d') or request.form.get('d'))
         active_employees = attendance_service.active_employee_names()
@@ -1742,6 +1791,7 @@ def register_attendance_routes(
 
     @app.route('/asistencia/detalle', methods=['GET', 'POST'])
     @login_required
+    @manager_required
     def attendance_detail():
         day_obj, d = parse_day_param(request.args.get('d') or request.form.get('d'))
         emp_name = (request.args.get('employee') or request.form.get('employee') or '').strip()
@@ -1750,7 +1800,8 @@ def register_attendance_routes(
         if emp_name not in active_employees:
             return redirect(url_for('asistencia', d=d))
 
-        err = None
+        err = request.args.get('err')
+        msg = request.args.get('msg')
         row = Attendance.query.filter_by(day=day_obj, employee=emp_name).first()
         if not row:
             row = Attendance(day=day_obj, employee=emp_name, mode='AUTO')
@@ -1867,9 +1918,30 @@ def register_attendance_routes(
             'limit_label': attendance_service.fmt_minutes(sick_raw['limit_min']),
         }
 
+        try:
+            from models.attendance import ScheduleTemplate
+            tpls = [
+                {'name': t.name, 'slots': [t.in1 or '', t.out1 or '', t.in2 or '', t.out2 or '']}
+                for t in ScheduleTemplate.query.order_by(ScheduleTemplate.sort.asc(), ScheduleTemplate.id.asc()).all()
+            ]
+        except Exception:
+            db.session.rollback()
+            tpls = []
+        mi_, mo_ = exp.get('morning_in') or '', exp.get('morning_out') or ''
+        ai_, ao_ = exp.get('afternoon_in') or '', exp.get('afternoon_out') or ''
+        if mi_ and ai_:
+            day_slots = [mi_, mo_, ai_, ao_]
+        elif mi_:
+            day_slots = [mi_, mo_, '', '']
+        else:
+            day_slots = [ai_, ao_, '', '']
+
         return render_template_string(
             ATTENDANCE_DETAIL_HTML,
             base_css=BASE_CSS,
+            msg=msg,
+            day_slots=day_slots,
+            schedule_templates=tpls,
             d=d,
             employee=emp_name,
             group=g,

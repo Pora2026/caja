@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from services.roles import admin_only, manager_required
+
 import unicodedata
 
 def register_attendance_io_routes(
@@ -182,6 +184,7 @@ def register_attendance_io_routes(
 
     @app.route("/asistencia/export/excel")
     @login_required
+    @manager_required
     def att_export_excel():
         emp = request.args.get("emp") or "ALL"
         novf = request.args.get("novf") or "ALL"
@@ -213,6 +216,7 @@ def register_attendance_io_routes(
 
     @app.route("/asistencia/export/json")
     @login_required
+    @manager_required
     def att_export_json():
         emp = request.args.get("emp") or "ALL"
         novf = request.args.get("novf") or "ALL"
@@ -393,6 +397,7 @@ def register_attendance_io_routes(
 
     @app.route("/import/asistencia", methods=["GET", "POST"])
     @login_required
+    @admin_only
     def import_asistencia():
         err = None
         msg = None
@@ -508,6 +513,7 @@ def register_attendance_io_routes(
 
     @app.route("/import/asistencia/json", methods=["GET", "POST"])
     @login_required
+    @admin_only
     def import_asistencia_json():
         err = None
         msg = None

@@ -122,7 +122,9 @@ def register_mobile_routes(
         pending = 0
         if u.role == "admin":
             pending = AdvanceRequest.query.filter_by(status="PENDING").count()
-        return render_template_string(M_MENU_HTML, u=u, pending=pending)
+        from services.roles import role_label
+
+        return render_template_string(M_MENU_HTML, u=u, pending=pending, role_txt=role_label(u))
 
     @app.route("/m/logout", methods=["POST"])
     def m_logout():

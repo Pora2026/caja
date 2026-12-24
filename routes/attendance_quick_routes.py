@@ -1,6 +1,8 @@
 """Rutas de carga rápida de asistencia (PC) y marcas desde el celular."""
 from __future__ import annotations
 
+from services.roles import manager_required
+
 import hmac
 import json
 import time
@@ -341,7 +343,8 @@ FORTNIGHT_HTML = """
 {% if is_admin %}
 <div class="box" style="margin-top:18px;">
   <b>Valor hora</b>
-  <div class="legend">$ x hs = valor base vigente × (1 + 1% por año de antigüedad) × 1,20 si es supervisor. Con fecha de ingreso, la antigüedad se calcula sola a la fecha de la quincena.</div>
+  <div class="legend">$ x hs = valor base vigente × (1 + 1% por año de antigüedad) × 1,20 si es supervisor. Con fecha de ingreso, la antigüedad se calcula sola a la fecha de la quincena.
+    <b>Supervisor</b> también da permiso para cambiar horarios, cargar la asistencia y ver el RRHH de todos.</div>
   <form method="post" action="{{ url_for('attendance_pay_settings') }}">
     <input type="hidden" name="fin" value="{{ end }}">
     Valor base inicial: <input name="base_rate" value="{{ base_rate }}" inputmode="decimal" style="width:90px;">
@@ -844,6 +847,7 @@ def register_attendance_quick_routes(
 
     @app.route("/asistencia/horarios", methods=["GET", "POST"], endpoint="attendance_weekly_schedule")
     @login_required
+    @manager_required
     def attendance_schedule_grid():
         today = local_today()
         monday = _parse_week(request.args.get("week") or request.form.get("week"), today)
@@ -974,11 +978,47 @@ def register_attendance_quick_routes(
             err=err,
         )
 
+    @app.route("/asistencia/horario-dia", methods=["POST"], endpoint="attendance_day_schedule")
+    @login_required
+    @manager_required
+    def attendance_day_schedule():
+        """Cambia el horario de un solo día desde el Detalle, con motivo obligatorio."""
+        emp = (request.form.get("employee") or "").strip()
+        d_txt = (request.form.get("d") or "").strip()
+        back = url_for("attendance_detail", d=d_txt, employee=emp)
+        try:
+            d = date.fromisoformat(d_txt)
+            user = svc.User.query.filter_by(username=emp, is_active=1).first()
+            if user is None or emp not in svc.active_employee_names():
+                raise ValueError("Colaborador inválido.")
+            reason = (request.form.get("reason") or "").strip()[:150]
+            if not reason:
+                raise ValueError("Escribí el motivo del cambio de horario.")
+            data = _slots_to_data(request.form.get("i1"), request.form.get("o1"),
+                                  request.form.get("i2"), request.form.get("o2"))
+            _templates()  # asegura la tabla de horarios guardados
+            _write_schedule(user.id, d, data, emp)
+            att = _get_or_create_row(emp, d)
+            slots = _cell_slots(data)
+            plan = "Franco" if not any(slots) else " / ".join(
+                f"{a}-{b}" for a, b in ((slots[0], slots[1]), (slots[2], slots[3])) if a)
+            me = current_user() if current_user else None
+            who = f" por {me.username}" if me is not None else ""
+            extra = f"Horario cambiado{who} a {plan}: {reason}"
+            old = (att.notes or "").strip()
+            att.notes = f"{old} | {extra}" if old else extra
+            db.session.commit()
+            return redirect(url_for("attendance_detail", d=d_txt, employee=emp, msg="Horario del día cambiado."))
+        except Exception as ex:  # noqa: BLE001 - se muestra al usuario
+            db.session.rollback()
+            return redirect(url_for("attendance_detail", d=d_txt, employee=emp, err=str(ex))) if emp else redirect(back)
+
     # ------------------------------------------------------------------
     # PC: planilla semanal
     # ------------------------------------------------------------------
     @app.route("/asistencia/semana", methods=["GET", "POST"])
     @login_required
+    @manager_required
     def attendance_week():
         _ensure_table()
         today = local_today()

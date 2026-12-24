@@ -298,11 +298,13 @@ def register_core_routes(
     @app.route("/")
     @login_required
     def home():
+        from services.roles import role_label
+
         user = current_user()
         return render_template_string(
             HOME_HTML,
             username=user.username,
-            role=user.role,
+            role=role_label(user),
         )
 
     @app.route("/stock")

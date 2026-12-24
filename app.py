@@ -713,7 +713,28 @@ MOBILE_BASE_CSS = """
   .decide-form{display:flex; flex-direction:column; gap:10px;}
   .decide-form .comment{width:100%; box-sizing:border-box; padding:10px 12px; border-radius:14px; border:1px solid rgba(255,255,255,0.12); background:rgba(255,255,255,0.06); color:#fff; font-size:14px;}
   .decide-form .actions{display:flex; gap:10px; align-items:center; justify-content:flex-start; flex-wrap:wrap;}
+  #install-app{position:fixed; left:14px; right:14px; bottom:14px; max-width:532px; margin:0 auto; z-index:50; background:#5a2ca0; border:0; box-shadow:0 6px 20px rgba(0,0,0,.4);}
 </style>
+<link rel="manifest" href="/m/manifest.webmanifest">
+<meta name="theme-color" content="#0f0f14">
+<link rel="apple-touch-icon" href="/static/m-icon-192.png">
+<script>
+(function(){
+ if('serviceWorker' in navigator){navigator.serviceWorker.register('/m/sw.js').catch(function(){});}
+ var ev=null;
+ window.addEventListener('beforeinstallprompt',function(e){
+  e.preventDefault(); ev=e;
+  function show(){
+   if(document.getElementById('install-app')){return;}
+   var b=document.createElement('button'); b.id='install-app'; b.className='btn'; b.type='button';
+   b.textContent='Instalar PORA en este celular';
+   b.onclick=function(){ev.prompt(); ev.userChoice.finally(function(){b.remove();});};
+   document.body.appendChild(b);
+  }
+  if(document.body){show();}else{document.addEventListener('DOMContentLoaded',show);}
+ });
+})();
+</script>
 <script defer src="/mayoristas/alerts.js"></script>
 """
 
@@ -756,7 +777,7 @@ M_MENU_HTML = """
   <div class="wrap">
     <div class="card">
       <div class="title">PORA Mobile</div>
-      <div class="sub">Hola, <b>{{u.username}}</b> <span class="pill">{{u.role}}</span></div>
+      <div class="sub">Hola, <b>{{u.username}}</b> <span class="pill">{{ role_txt or u.role }}</span></div>
 
       <div class="grid" style="margin-top:10px;">
         {% if u.role == 'user' %}

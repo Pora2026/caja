@@ -1,7 +1,24 @@
 """Rutas del aviso push: service worker, clave publica y alta del celular."""
 from __future__ import annotations
 
-from flask import Response, abort, jsonify
+import json
+
+from flask import Response, abort, jsonify, redirect
+
+M_MANIFEST = json.dumps({
+    "id": "/m/menu",
+    "name": "PORA Mobile",
+    "short_name": "PORA",
+    "start_url": "/m/menu",
+    "scope": "/m/",
+    "display": "standalone",
+    "background_color": "#0f0f14",
+    "theme_color": "#0f0f14",
+    "icons": [
+        {"src": "/static/m-icon-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any"},
+        {"src": "/static/m-icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any"},
+    ],
+}, ensure_ascii=False)
 
 from services.push_service import get_keys, push_to_admins, save_subscription
 
@@ -35,6 +52,17 @@ def register_push_routes(app, *, mobile_login_required, mobile_current_user, req
     @app.route("/m/sw.js")
     def m_sw():
         return Response(SW_JS, mimetype="application/javascript", headers={"Cache-Control": "no-cache"})
+
+    @app.route("/m/manifest.webmanifest")
+    def m_manifest():
+        """Manifiesto de la app del celular: permite 'Instalar' PORA Mobile."""
+        return Response(M_MANIFEST, mimetype="application/manifest+json",
+                        headers={"Cache-Control": "no-cache"})
+
+    @app.route("/app")
+    def m_app_shortcut():
+        """Link corto para compartir con los colaboradores."""
+        return redirect("/m/menu")
 
     @app.route("/m/push/key")
     @mobile_login_required
