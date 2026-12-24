@@ -52,6 +52,7 @@ from routes.attendance_quick_routes import register_attendance_quick_routes
 from routes.rrhh_mobile_routes import register_rrhh_routes
 from routes.push_routes import register_push_routes
 from routes.consumption_mobile_routes import register_consumption_routes
+from routes.pos_routes import register_pos_mobile_routes, register_pos_routes
 from services.roles import register_role_context
 from routes.caja_routes import register_caja_routes
 from routes.wholesale_routes import register_wholesale_routes
@@ -790,6 +791,9 @@ M_MENU_HTML = """
         {% if u.role == 'user' %}
           <a class="btn2" href="{{ url_for('m_consumptions') }}">Cargar consumo</a>
         {% endif %}
+        {% if show_stock %}
+          <a class="btn2" href="{{ url_for('m_stock') }}">Cargar producción (stock)</a>
+        {% endif %}
         <details id="install-help" class="muted" style="display:none;border:1px dashed rgba(255,255,255,.25);border-radius:14px;padding:10px 12px;">
           <summary style="cursor:pointer;font-size:14px;color:#fff;">📲 Instalar PORA en este celular</summary>
           <ol id="help-android" style="margin:8px 0 0 18px;padding:0;line-height:1.5;">
@@ -1193,6 +1197,9 @@ register_consumption_routes(
     max_consumos=MAX_CONSUMOS,
 )
 register_role_context(app)
+register_pos_routes(app, login_required=login_required, current_user=current_user, BASE_CSS=BASE_CSS)
+register_pos_mobile_routes(app, mobile_login_required=mobile_login_required, mobile_current_user=mobile_current_user,
+                           MOBILE_BASE_CSS=MOBILE_BASE_CSS)
 
 register_attendance_quick_routes(
     app,

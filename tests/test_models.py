@@ -61,6 +61,10 @@ class ModelExtractionTests(unittest.TestCase):
             "paid_leave",
             "consumption_request",
             "attendance_review",
+            "pos_product",
+            "pos_sale",
+            "pos_sale_item",
+            "stock_entry",
             "calendar_day",
             "advance_request",
             "weekly_schedule",
@@ -78,6 +82,8 @@ class ModelExtractionTests(unittest.TestCase):
             "wholesale_recurring_plan",
             "wholesale_recurring_plan_item",
             "caja_sync_outbox",
+            "pos_category",
+            "pos_image",
         }
         with self.app.app_context():
             db.create_all()
