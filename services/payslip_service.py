@@ -17,6 +17,66 @@ def money(v) -> str:
     return "$ " + f"{int(round(v or 0)):,}".replace(",", ".")
 
 
+KIND_STYLE = {
+    # tipo: (fondo, color del texto de las etiquetas, leyenda)
+    "ok": ("#e7f6ec", "#1d7a46", "Trabajado"),
+    "tardy": ("#fde8e6", "#b42318", "Llegó tarde"),
+    "lic": ("#efe7fb", "#6b3fa0", "Licencia o vacaciones"),
+    "hol": ("#ffe3ec", "#a8326e", "Feriado"),
+    "abs": ("#f4d6d2", "#8a1c12", "Inasistencia"),
+    "pend": ("#fff4d6", "#9a5b00", "Sin confirmar"),
+    "off": ("#f2f2f2", "#888888", "Franco"),
+    "future": ("#ffffff", "#888888", "Próximo"),
+}
+DAY_NAMES = ("Lun", "Mar", "Mié", "Jue", "Vie", "Sáb", "Dom")
+
+
+def _calendar(cal: list, styles) -> list:
+    """Dos semanas de lunes a sábado; cada día con horas, horario y lo que pasó."""
+    if not cal:
+        return []
+    cell_st = ParagraphStyle("cal", parent=styles["Normal"], fontSize=7.5, leading=9.2)
+    header = [Paragraph(f"<b>{n}</b>", cell_st) for n in DAY_NAMES[:6]]
+    weeks, current = [], [""] * 6
+    backgrounds = []
+    week_idx = 0
+    first_monday = cal[0]["date"].toordinal() - cal[0]["date"].weekday()
+    for c in cal:
+        d = c["date"]
+        w = (d.toordinal() - first_monday) // 7
+        while w > week_idx:
+            weeks.append(current)
+            current = [""] * 6
+            week_idx += 1
+        bg, fg, _label = KIND_STYLE.get(c["kind"] or "future", KIND_STYLE["future"])
+        tags = "<br/>".join(f'<font color="{fg}">{x}</font>' for x in c["tags"])
+        hours = f'<font size="11"><b>{c["hours"]}</b></font><br/>' if c["hours"] else ""
+        times = f'<font color="#666666">{c["times"]}</font><br/>' if c["times"] else ""
+        current[d.weekday()] = Paragraph(f"<b>{d.strftime('%d/%m')}</b><br/>{hours}{times}{tags}", cell_st)
+        backgrounds.append((d.weekday(), week_idx + 1, bg))
+    weeks.append(current)
+    t = Table([header] + weeks, colWidths=[29 * mm] * 6, rowHeights=[6 * mm] + [24 * mm] * len(weeks))
+    style = [
+        ("GRID", (0, 0), (-1, -1), 0.4, colors.HexColor("#cccccc")),
+        ("VALIGN", (0, 0), (-1, -1), "TOP"),
+        ("BACKGROUND", (0, 0), (-1, 0), LIGHT),
+        ("TEXTCOLOR", (0, 0), (-1, 0), VIOLET),
+    ]
+    for col, r, bg in backgrounds:
+        style.append(("BACKGROUND", (col, r), (col, r), colors.HexColor(bg)))
+    t.setStyle(TableStyle(style))
+    used = []
+    for c in cal:
+        k = c["kind"] or "future"
+        if k not in used:
+            used.append(k)
+    legend = Table([[Paragraph(f'<font size="7">{KIND_STYLE[k][2]}</font>', cell_st) for k in used]],
+                   colWidths=[(174 / max(1, len(used))) * mm] * len(used))
+    legend.setStyle(TableStyle([("BACKGROUND", (i, 0), (i, 0), colors.HexColor(KIND_STYLE[k][0]))
+                                for i, k in enumerate(used)] + [("ALIGN", (0, 0), (-1, -1), "CENTER")]))
+    return [t, Spacer(1, 3), legend]
+
+
 def build_payslip(row: dict, period_txt: str, pay_day_txt: str, business: str = "PORÃ") -> bytes:
     buf = BytesIO()
     doc = SimpleDocTemplate(buf, pagesize=A4, leftMargin=18 * mm, rightMargin=18 * mm,
@@ -44,6 +104,8 @@ def build_payslip(row: dict, period_txt: str, pay_day_txt: str, business: str = 
         Paragraph(f"{business} · Liquidación de quincena", h1),
         Paragraph(f"<b>{row['employee']}</b> · Período {period_txt} · Pago {pay_day_txt}", ss["Normal"]),
         Spacer(1, 6),
+        Paragraph("Calendario de la quincena", sec),
+        *_calendar(row.get("calendar") or [], ss),
         Paragraph("Horas", sec),
         table([
             ["Días trabajados", str(row["days_worked"])],
