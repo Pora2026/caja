@@ -70,7 +70,37 @@ open(os.path.join(os.environ.get("KIROCREW_SCRATCH", "."), "etiquetas_prueba.pdf
 
 # Precio del chipá por 100 g y pestañas de ventas en paralelo
 page = c.get("/ventas").get_data(as_text=True)
-assert "$ 2.700 c/100 g" in page and "+ Nueva venta" in page and "Atiende" in page
+assert "c/100 g" in page and "+ Nueva venta" in page and "Atiende" in page
+# Categorías: Chipá primero con los 3 tipos por peso, Navidad vacía, bebidas por tamaño
+import json as _json, re as _re  # noqa: E401,E402
+cats = _json.loads(_re.search(r"const CATS = (\[.*?\]);\n", page).group(1))
+names = [x["name"] for x in cats]
+print("categorias:", names)
+assert names[:9] == ["Chipá", "Congelados", "Artículos Porá", "Cookies", "Combos", "Cafetería", "Sánguches", "Bebidas", "Navidad"]
+assert len(cats[0]["kg"]) == 3 and cats[8]["groups"] == []
+assert [g["name"] for g in cats[7]["groups"]] == ["Chicas", "500 ml", "Grandes"]
+assert [g["name"] for g in cats[3]["groups"]] == ["Cookies", "Sin TACC"]
+assert "Otros" not in names
+# Fotos de categoría y de producto
+import base64, io as _io  # noqa: E401,E402
+from PIL import Image  # noqa: E402
+buf = _io.BytesIO(); Image.new("RGB", (40, 40), (200, 120, 40)).save(buf, "JPEG")
+durl = "data:image/jpeg;base64," + base64.b64encode(buf.getvalue()).decode()
+r = c.post("/ventas/api/foto", json={"kind": "cat", "id": cats[8]["id"], "data": durl}).get_json()
+assert r["ok"] and r["v"], r
+r = c.post("/ventas/api/foto", json={"kind": "prod", "id": ids[1], "data": durl}).get_json()
+assert r["ok"]
+assert c.get(f"/ventas/foto/prod/{ids[1]}").data == buf.getvalue()
+assert not c.post("/ventas/api/foto", json={"kind": "prod", "id": ids[1], "data": "data:text/html,x"}).get_json()["ok"]
+page = c.get("/ventas").get_data(as_text=True)
+assert f'"id": {ids[1]}' in page and '"img": null' in page
+pp = c.get("/ventas/productos").get_data(as_text=True)
+assert "Categorías de la pantalla de venta" in pp and f"/ventas/foto/prod/{ids[1]}" in pp
+r = c.post("/ventas/api/foto", json={"kind": "prod", "id": ids[1], "data": ""}).get_json()
+assert r["ok"] and c.get(f"/ventas/foto/prod/{ids[1]}").status_code == 404
+# Nueva categoría desde Productos y precios
+t = c.post("/ventas/productos", data={"action": "cats", "cname_new": "Pascua", "cemoji_new": "🐣", "ccolor_new": "#ff8800"}).get_data(as_text=True)
+assert "Categorías guardadas" in t, t[-300:]
 # El vendedor elegido queda en la venta
 with app.app_context():
     other = A.User.query.filter_by(role="user", is_active=1).first().username

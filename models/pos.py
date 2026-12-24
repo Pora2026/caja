@@ -27,6 +27,31 @@ class PosProduct(db.Model):
     updated_at = db.Column(db.DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)
 
 
+class PosCategory(db.Model):
+    """Botón de categoría de la pantalla de venta. Agrupa una o más categorías de producto."""
+    __tablename__ = "pos_category"
+
+    id = db.Column(db.Integer, primary_key=True)
+    name = db.Column(db.String(40), nullable=False, unique=True)
+    sort = db.Column(db.Integer, nullable=False, default=0)
+    emoji = db.Column(db.String(8))
+    color = db.Column(db.String(9), nullable=False, default="#5a2ca0")
+    members = db.Column(db.String(400), nullable=False, default="")  # categorías de producto, separadas por coma
+    is_active = db.Column(db.Boolean, nullable=False, default=True)
+
+
+class PosImage(db.Model):
+    """Foto real de una categoría o un producto (JPEG chico en base64)."""
+    __tablename__ = "pos_image"
+
+    id = db.Column(db.Integer, primary_key=True)
+    kind = db.Column(db.String(4), nullable=False)  # cat / prod
+    ref_id = db.Column(db.Integer, nullable=False)
+    data = db.Column(db.Text, nullable=False)
+    updated_at = db.Column(db.DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)
+    __table_args__ = (db.UniqueConstraint("kind", "ref_id", name="uq_pos_image_ref"),)
+
+
 class PosSale(db.Model):
     __tablename__ = "pos_sale"
 

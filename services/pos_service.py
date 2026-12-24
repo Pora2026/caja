@@ -6,7 +6,7 @@ import os
 from datetime import date, datetime
 
 from extensions import db
-from models.pos import PosProduct, PosSale, PosSaleItem, StockEntry
+from models.pos import PosCategory, PosImage, PosProduct, PosSale, PosSaleItem, StockEntry
 
 CHANNELS = {"LOCAL": "Local", "PEDIDOSYA": "PedidosYa", "RAPPI": "Rappi", "MAYORISTA": "Mayorista"}
 PAYMENTS = {"EFECTIVO": "Efectivo", "MP": "Mercado Pago", "BNA": "BNA (acreditación diferida)",
@@ -22,9 +22,88 @@ _ready = {"ok": False}
 
 def ensure_tables() -> None:
     if not _ready["ok"]:
-        for model in (PosProduct, PosSale, PosSaleItem, StockEntry):
+        for model in (PosProduct, PosSale, PosSaleItem, StockEntry, PosCategory, PosImage):
             model.__table__.create(bind=db.engine, checkfirst=True)
         _ready["ok"] = True
+
+
+DEFAULT_CATEGORIES = [
+    # nombre, emoji, color, categorías de producto que muestra
+    ("Chipá", "🥖", "#d97706", "Chipá horneado"),
+    ("Congelados", "❄️", "#2563eb", "Chipá congelado"),
+    ("Artículos Porá", "🧁", "#7c3aed", "Sin TACC"),
+    ("Cookies", "🍪", "#b45309", "Cookies,Cookies sin TACC"),
+    ("Combos", "🎁", "#db2777", "Combos"),
+    ("Cafetería", "☕", "#78350f", "Cafetería,Licuados,Churros"),
+    ("Sánguches", "🥪", "#15803d", "Sánguches"),
+    ("Bebidas", "🥤", "#dc2626", "Bebidas chicas,Bebidas 500 ml,Bebidas grandes,Bebidas"),
+    ("Navidad", "🎄", "#047857", "Navidad"),
+]
+MAX_PHOTO = 200_000  # largo máximo del data URL
+
+
+def _bebida_group(name: str) -> str:
+    n = (name or "").lower()
+    if "1,5" in n or "2,25" in n:
+        return "Bebidas grandes"
+    if "500" in n:
+        return "Bebidas 500 ml"
+    return "Bebidas chicas"
+
+
+def ensure_categories() -> None:
+    """La primera vez crea los botones de categoría y separa las bebidas por tamaño."""
+    ensure_tables()
+    if PosCategory.query.first() is not None:
+        return
+    for i, (name, emoji, color, members) in enumerate(DEFAULT_CATEGORIES):
+        db.session.add(PosCategory(name=name, sort=(i + 1) * 10, emoji=emoji, color=color, members=members))
+    for p in PosProduct.query.filter_by(category="Bebidas").all():
+        p.category = _bebida_group(p.name)
+    db.session.commit()
+
+
+def members_of(cat: PosCategory) -> list[str]:
+    return [m.strip() for m in (cat.members or "").split(",") if m.strip()]
+
+
+def image_versions(kind: str) -> dict[int, int]:
+    """{ref_id: versión} para armar la URL de la foto (cambia al subir una nueva)."""
+    out = {}
+    for ref_id, ts in db.session.query(PosImage.ref_id, PosImage.updated_at).filter(PosImage.kind == kind).all():
+        out[ref_id] = int(ts.timestamp()) if ts else 1
+    return out
+
+
+def save_image(kind: str, ref_id: int, data_url: str) -> None:
+    if kind not in ("cat", "prod"):
+        raise ValueError("Tipo de foto inválido.")
+    model = PosCategory if kind == "cat" else PosProduct
+    if db.session.get(model, int(ref_id or 0)) is None:
+        raise ValueError("No existe.")
+    img = PosImage.query.filter_by(kind=kind, ref_id=int(ref_id)).first()
+    if not data_url:
+        if img is not None:
+            db.session.delete(img)
+            db.session.commit()
+        return
+    if not data_url.startswith("data:image/jpeg;base64,") or len(data_url) > MAX_PHOTO:
+        raise ValueError("La foto no es válida o pesa demasiado.")
+    if img is None:
+        db.session.add(PosImage(kind=kind, ref_id=int(ref_id), data=data_url))
+    else:
+        img.data = data_url
+        img.updated_at = datetime.utcnow()
+    db.session.commit()
+
+
+def image_bytes(kind: str, ref_id: int) -> bytes | None:
+    import base64
+
+    img = PosImage.query.filter_by(kind=kind, ref_id=int(ref_id)).first()
+    if img is None:
+        return None
+    return base64.b64decode(img.data.split(",", 1)[1])
 
 
 def ean13(code12: str) -> str:
@@ -48,7 +127,8 @@ def load_seed(replace_prices: bool = False) -> tuple[int, int]:
     for it in items:
         p = PosProduct.query.filter_by(code=it["code"]).first()
         if p is None:
-            p = PosProduct(code=it["code"], name=it["name"], category=it["category"], unit=it["unit"],
+            cat = _bebida_group(it["name"]) if it["category"] == "Bebidas" else it["category"]
+            p = PosProduct(code=it["code"], name=it["name"], category=cat, unit=it["unit"],
                            cost=it.get("cost"), price=it["price"], price_apps=it.get("price_apps"),
                            price_wholesale=it.get("price_wholesale"), description=it.get("description"),
                            quick=bool(it.get("quick")), barcode=None if it["unit"] == "KG" else internal_barcode(it["code"]),

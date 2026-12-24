@@ -82,6 +82,8 @@ class ModelExtractionTests(unittest.TestCase):
             "wholesale_recurring_plan",
             "wholesale_recurring_plan_item",
             "caja_sync_outbox",
+            "pos_category",
+            "pos_image",
         }
         with self.app.app_context():
             db.create_all()
