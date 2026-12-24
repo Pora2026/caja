@@ -64,6 +64,7 @@ class ModelExtractionTests(unittest.TestCase):
             "pos_product",
             "pos_sale",
             "pos_sale_item",
+            "stock_entry",
             "calendar_day",
             "advance_request",
             "weekly_schedule",

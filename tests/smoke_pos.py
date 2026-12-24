@@ -68,10 +68,41 @@ r = c.post("/ventas/etiquetas.pdf", data={"price": "1", f"n_{ids[1]}": "3"})
 assert r.status_code == 200 and r.data[:4] == b"%PDF"
 open(os.path.join(os.environ.get("KIROCREW_SCRATCH", "."), "etiquetas_prueba.pdf"), "wb").write(r.data)
 
-# Colaborador vende pero no edita precios
+# Precio del chipá por 100 g y pestañas de ventas en paralelo
+page = c.get("/ventas").get_data(as_text=True)
+assert "$ 2.700 c/100 g" in page and "+ Nueva venta" in page and "Atiende" in page
+# El vendedor elegido queda en la venta
+with app.app_context():
+    other = A.User.query.filter_by(role="user", is_active=1).first().username
+j = c.post("/ventas/api/venta", json={"channel": "LOCAL", "payment": "MP", "seller": other,
+                                      "items": [{"product_id": ids[0], "weight_g": 200}]}).get_json()
+with app.app_context():
+    assert A.db.session.get(PosSale, j["id"]).seller == other
+
+# Por ahora solo el admin
 e = app.test_client()
 with e.session_transaction() as s2:
     s2["user_id"] = uid
+assert e.get("/ventas").status_code == 302
+assert e.post("/ventas/api/venta", json={}).status_code == 403
+assert "Ventas</p>" not in e.get("/").get_data(as_text=True) and "Ventas</p>" in c.get("/").get_data(as_text=True)
+# El admin lo abre a todos
+c.post("/ventas/productos", data={"action": "public", "on": "1"})
 assert e.get("/ventas").status_code == 200
 assert e.get("/ventas/productos").status_code == 302
+
+# Producción desde el celular
+with app.app_context():
+    u = A.db.session.get(A.User, uid)
+    A.set_mobile_pin(u, "2468")
+    A.db.session.commit()
+m = app.test_client()
+m.post("/m", data={"pin": "2468"})
+assert "Cargar producción" in m.get("/m/menu").get_data(as_text=True)
+t = m.post("/m/stock", data={"product_id": ids[0], "qty": "2,5", "unit": "KG", "note": "mañana"}).get_data(as_text=True)
+assert "Guardado: Chipá clásico 2,5 kg" in t, t[-400:]
+t = c.get("/ventas/stock").get_data(as_text=True)
+assert "2,5 kg" in t
+c.post("/ventas/productos", data={"action": "public"})
+assert m.get("/m/stock").status_code == 302
 print("OK")

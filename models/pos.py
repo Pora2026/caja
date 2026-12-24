@@ -21,6 +21,8 @@ class PosProduct(db.Model):
     price_wholesale = db.Column(db.Integer)      # mayorista
     barcode = db.Column(db.String(20), unique=True)  # código de fábrica o interno (EAN-13 que empieza con 2)
     quick = db.Column(db.Boolean, nullable=False, default=False)  # botón rápido en la pantalla de venta
+    stock_unit = db.Column(db.String(8), nullable=False, default="UNIT")  # cómo se carga la producción: KG / UNIT / DOCENA
+    in_stock = db.Column(db.Boolean, nullable=False, default=True)       # aparece en la carga de producción
     is_active = db.Column(db.Boolean, nullable=False, default=True)
     updated_at = db.Column(db.DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)
 
@@ -39,6 +41,22 @@ class PosSale(db.Model):
     voided_by = db.Column(db.String(50))
     voided_at = db.Column(db.DateTime)
     note = db.Column(db.String(200))
+
+
+class StockEntry(db.Model):
+    """Producción cargada por un colaborador desde el celular (kilos, unidades o docenas)."""
+    __tablename__ = "stock_entry"
+
+    id = db.Column(db.Integer, primary_key=True)
+    created_at = db.Column(db.DateTime, nullable=False, default=datetime.utcnow)
+    day = db.Column(db.Date, nullable=False, index=True)
+    user_id = db.Column(db.Integer, db.ForeignKey("user.id"))
+    employee = db.Column(db.String(50), nullable=False)
+    product_id = db.Column(db.Integer, db.ForeignKey("pos_product.id"), nullable=False)
+    product_name = db.Column(db.String(120), nullable=False)
+    qty = db.Column(db.Float, nullable=False)
+    unit = db.Column(db.String(8), nullable=False)  # KG / UNIT / DOCENA
+    note = db.Column(db.String(150))
 
 
 class PosSaleItem(db.Model):

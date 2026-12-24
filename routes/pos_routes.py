@@ -8,12 +8,18 @@ from datetime import date
 from flask import Response, jsonify, redirect, render_template_string, request, url_for
 
 from extensions import db
-from models.pos import PosProduct, PosSale, PosSaleItem
+from models.pos import PosProduct, PosSale, PosSaleItem, StockEntry
 from services.attendance_quick_service import local_today
 from services.pos_service import (
     CHANNEL_PAYMENTS,
     CHANNELS,
     PAYMENTS,
+    STOCK_UNITS,
+    add_stock,
+    can_use_pos,
+    is_public,
+    qty_txt,
+    set_public,
     create_sale,
     day_summary,
     ensure_tables,
@@ -45,12 +51,21 @@ POS_HTML = r"""
   .kg-btns button{padding:14px 6px;border-radius:12px;border:2px solid #5a2ca0;background:#fff;font-size:16px;font-weight:700;cursor:pointer;}
   .kg-btns button small{display:block;font-weight:400;font-size:12px;color:#555;}
   .kg-btns button:active{background:#f3efff;}
+  .grams{display:flex;gap:6px;flex-wrap:wrap;align-items:center;margin-top:6px;font-size:13px;}
+  .grams button{border:1px solid #bbb;background:#fff;border-radius:8px;padding:4px 10px;cursor:pointer;}
+  .grams button.sel{border:2px solid #5a2ca0;background:#f3efff;}
+  .grams input{width:80px;padding:4px;}
   .scan{width:100%;font-size:20px;padding:10px;border-radius:10px;border:2px solid #bbb;box-sizing:border-box;}
   .quick{display:grid;grid-template-columns:repeat(auto-fill,minmax(120px,1fr));gap:6px;margin-top:8px;}
   .quick button{padding:10px 6px;border-radius:10px;border:1px solid #ccc;background:#fff;cursor:pointer;font-size:13px;min-height:52px;}
   .quick button small{display:block;color:#666;font-size:11px;}
-  .chan{display:flex;gap:6px;flex-wrap:wrap;margin-bottom:8px;}
-  .chan button{padding:8px 12px;border-radius:10px;border:1px solid #bbb;background:#fff;cursor:pointer;font-weight:700;}
+  .tabs{display:flex;gap:4px;flex-wrap:wrap;margin-bottom:8px;}
+  .tabs button{padding:7px 10px;border-radius:10px 10px 0 0;border:1px solid #bbb;background:#eee;cursor:pointer;font-weight:700;}
+  .tabs button.sel{background:#5a2ca0;color:#fff;border-color:#5a2ca0;}
+  .tabs button .n{font-weight:400;font-size:11px;margin-left:4px;}
+  .row2{display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-bottom:8px;font-size:13px;}
+  .chan{display:flex;gap:6px;flex-wrap:wrap;}
+  .chan button{padding:7px 11px;border-radius:10px;border:1px solid #bbb;background:#fff;cursor:pointer;font-weight:700;}
   .chan button.sel{border:2px solid #5a2ca0;background:#f3efff;}
   .cart{width:100%;border-collapse:collapse;font-size:14px;}
   .cart td{padding:6px 4px;border-bottom:1px solid #e5e5e5;}
@@ -59,6 +74,7 @@ POS_HTML = r"""
   .total{display:flex;justify-content:space-between;font-size:26px;font-weight:800;margin:10px 0;}
   .pay{display:grid;grid-template-columns:1fr 1fr;gap:8px;}
   .pay button{padding:16px 6px;border-radius:12px;border:0;background:#5a2ca0;color:#fff;font-size:16px;font-weight:700;cursor:pointer;}
+  .pay button:disabled{opacity:.45;cursor:default;}
   .pay button.bna{background:#1f5fa8;}
   .pay button.app{background:#c2410c;}
   .msg{margin-top:8px;font-weight:700;min-height:20px;}
@@ -67,8 +83,6 @@ POS_HTML = r"""
   .results div{padding:6px 10px;cursor:pointer;border-bottom:1px solid #eee;}
   .results div:hover{background:#f3efff;}
   .sum td{padding:3px 8px;font-size:13px;} .muted{color:#666;font-size:12px;}
-  .manual{display:flex;gap:6px;align-items:center;margin-top:6px;font-size:13px;}
-  .manual input{width:90px;padding:4px;}
   .raw{font-family:monospace;font-size:11px;color:#666;word-break:break-all;}
 </style>
 </head>
@@ -77,7 +91,7 @@ POS_HTML = r"""
   <div>
     <h2 style="margin:0;">Ventas · {{ today_txt }}</h2>
     <a href="{{ url_for('home') }}">&larr; Volver al panel</a>
-    {% if manager %} · <a href="{{ url_for('pos_products') }}">Productos y precios</a> · <a href="{{ url_for('pos_labels') }}">Etiquetas</a>{% endif %}
+    {% if manager %} · <a href="{{ url_for('pos_products') }}">Productos y precios</a> · <a href="{{ url_for('pos_labels') }}">Etiquetas</a> · <a href="{{ url_for('pos_stock') }}">Producción (stock)</a>{% endif %}
   </div>
 </div>
 
@@ -96,14 +110,17 @@ POS_HTML = r"""
         <button class="btn" type="button" id="sc-connect">Conectar balanza</button>
       </div>
     </div>
-    <div class="weight" id="weight">0,000 kg</div>
-    <div class="manual">Peso a mano (si la balanza no conecta): <input id="manual-kg" inputmode="decimal" placeholder="0,325"> kg</div>
+    <div class="weight" id="weight">0 g</div>
+    <div class="grams">Sin balanza:
+      {% for g in [100, 150, 200, 250, 300, 500] %}<button type="button" data-g="{{ g }}">{{ g }} g</button>{% endfor %}
+      <input id="manual-g" inputmode="numeric" placeholder="otro"> g
+    </div>
     <div class="kg-btns">
       {% for p in kg_products %}
-      <button type="button" data-kg="{{ p.id }}">{{ p.name.replace('Chipá ', '') }}<small>$ {{ '{:,}'.format(p.price).replace(',', '.') }} el kg</small></button>
+      <button type="button" data-kg="{{ p.id }}">{{ p.name.replace('Chipá ', '')|capitalize }}<small>$ {{ '{:,}'.format((p.price / 10)|round|int).replace(',', '.') }} c/100 g</small></button>
       {% endfor %}
     </div>
-    <div class="muted" style="margin-top:4px;">Poné el chipá en la balanza y tocá el tipo. El importe se calcula solo.</div>
+    <div class="muted" style="margin-top:4px;">Poné el chipá en la balanza y tocá el tipo. Sin balanza, elegí los gramos y después el tipo.</div>
     <div class="raw" id="raw"></div>
   </div>
 
@@ -120,8 +137,12 @@ POS_HTML = r"""
  </div>
 
  <div class="panel">
-  <div class="chan" id="chan">
-    {% for k, v in channels.items() %}<button type="button" data-ch="{{ k }}" class="{{ 'sel' if k == 'LOCAL' else '' }}">{{ v }}</button>{% endfor %}
+  <div class="tabs" id="tabs"></div>
+  <div class="row2">
+    Atiende <select id="seller">{% for s in sellers %}<option>{{ s }}</option>{% endfor %}</select>
+    <div class="chan" id="chan">
+      {% for k, v in channels.items() %}<button type="button" data-ch="{{ k }}">{{ v }}</button>{% endfor %}
+    </div>
   </div>
   <table class="cart" id="cart"></table>
   <div class="total"><span>Total</span><span id="total">$ 0</span></div>
@@ -133,7 +154,7 @@ POS_HTML = r"""
   <details style="margin-top:8px;"><summary>Últimas ventas</summary>
     <table class="cart" style="font-size:12px;">
       {% for s in last_sales %}
-      <tr><td>{{ s.time }}</td><td>{{ s.channel }} · {{ s.payment }}</td><td class="r">{{ s.total }}</td>
+      <tr><td>{{ s.time }}</td><td>{{ s.seller }}</td><td>{{ s.channel }} · {{ s.payment }}</td><td class="r">{{ s.total }}</td>
         <td>{% if s.status == 'ANULADA' %}<span style="color:#b42318;">anulada</span>{% elif manager %}
           <form method="post" action="{{ url_for('pos_void') }}" style="margin:0;" onsubmit="var r=prompt('Motivo de la anulación');if(!r)return false;this.reason.value=r;">
             <input type="hidden" name="id" value="{{ s.id }}"><input type="hidden" name="reason"><button>Anular</button></form>{% endif %}</td></tr>
@@ -147,43 +168,68 @@ POS_HTML = r"""
 const PRODUCTS = {{ products_json|safe }};
 const PAYMENTS = {{ payments_json|safe }};
 const CH_PAY = {{ ch_pay_json|safe }};
+const ME = {{ me_json|safe }};
 const byId = {}; PRODUCTS.forEach(p => byId[p.id] = p);
-let channel = 'LOCAL', cart = [], weightKg = 0, scaleOn = false;
 const $ = id => document.getElementById(id);
 const money = v => '$ ' + Math.round(v).toLocaleString('es-AR');
-function priceOf(p){ return channel==='PEDIDOSYA'||channel==='RAPPI' ? p.price_apps : (channel==='MAYORISTA' ? (p.price_wholesale||p.price) : p.price); }
+// ---- Ventas en paralelo: cada pestaña es una venta abierta, guardada en esta PC ----
+let tabs = []; let cur = 0; let tabSeq = 1;
+try { const s = JSON.parse(localStorage.getItem('pos_tabs') || 'null');
+  if (s && s.tabs && s.tabs.length) { tabs = s.tabs.map(t => ({...t, cart: (t.cart||[]).filter(l => byId[l.product_id])})); cur = Math.min(s.cur||0, tabs.length-1); tabSeq = s.seq || tabs.length+1; } } catch(e) {}
+if (!tabs.length) tabs = [newTab()];
+function newTab(){ return {name: 'Venta ' + (tabSeq++), seller: ME, channel: 'LOCAL', cart: []}; }
+function T(){ return tabs[cur]; }
+function persist(){ localStorage.setItem('pos_tabs', JSON.stringify({tabs, cur, seq: tabSeq})); }
+let weightG = 0, scaleOn = false, presetG = 0;
+function priceOf(p, ch){ ch = ch || T().channel; return ch==='PEDIDOSYA'||ch==='RAPPI' ? p.price_apps : (ch==='MAYORISTA' ? (p.price_wholesale||p.price) : p.price); }
 function say(t, ok){ const m=$('msg'); m.textContent=t; m.className='msg '+(ok?'ok':'err'); if(ok){setTimeout(()=>{if(m.textContent===t)m.textContent='';},2500);} }
-function lineTotal(l){ const p=byId[l.product_id], pr=priceOf(p); if(pr==null) return null; return p.unit==='KG' ? pr*l.weight_g/1000 : pr*l.qty; }
+function lineTotal(l, ch){ const p=byId[l.product_id], pr=priceOf(p, ch); if(pr==null) return null; return p.unit==='KG' ? pr*l.weight_g/1000 : pr*l.qty; }
+function tabTotal(t){ return t.cart.reduce((a,l)=>a+(lineTotal(l, t.channel)||0),0); }
+function renderTabs(){
+  const box=$('tabs'); box.innerHTML='';
+  tabs.forEach((t,i)=>{ const b=document.createElement('button'); b.className=i===cur?'sel':'';
+    b.innerHTML=`${t.name}<span class="n">${t.cart.length?money(tabTotal(t)):'vacía'}</span>` + (tabs.length>1 && !t.cart.length ? ' ✕' : '');
+    b.onclick=(e)=>{ if(i===cur && tabs.length>1 && !t.cart.length && e.offsetX > b.offsetWidth-22){ tabs.splice(i,1); cur=Math.max(0,cur-1); } else cur=i; render(); };
+    box.appendChild(b); });
+  const add=document.createElement('button'); add.textContent='+ Nueva venta'; add.onclick=()=>{ tabs.push(newTab()); cur=tabs.length-1; render(); };
+  box.appendChild(add);
+}
 function render(){
-  const t=$('cart'); t.innerHTML=''; let total=0, missing=false;
-  cart.forEach((l,i)=>{
+  const t=T(); renderTabs();
+  $('seller').value = t.seller; document.querySelectorAll('#chan button').forEach(b=>b.classList.toggle('sel', b.dataset.ch===t.channel));
+  const tb=$('cart'); tb.innerHTML=''; let total=0, missing=false;
+  t.cart.forEach((l,i)=>{
     const p=byId[l.product_id], lt=lineTotal(l); if(lt==null) missing=true; else total+=lt;
-    const what = p.unit==='KG' ? `${p.name} ${(l.weight_g/1000).toFixed(3).replace('.',',')} kg${l.manual?' ✍':''}` : p.name;
+    const what = p.unit==='KG' ? `${p.name} ${l.weight_g} g${l.manual?' ✍':''}` : p.name;
     const qty = p.unit==='KG' ? '' : `<button data-q="${i}" data-d="-1">−</button> ${l.qty} <button data-q="${i}" data-d="1">+</button>`;
-    t.insertAdjacentHTML('beforeend', `<tr><td>${what}</td><td class="r">${qty}</td><td class="r">${lt==null?'sin precio':money(lt)}</td><td><button data-rm="${i}">✕</button></td></tr>`);
+    tb.insertAdjacentHTML('beforeend', `<tr><td>${what}</td><td class="r">${qty}</td><td class="r">${lt==null?'sin precio':money(lt)}</td><td><button data-rm="${i}">✕</button></td></tr>`);
   });
   $('total').textContent = money(total);
   const pay=$('pay'); pay.innerHTML='';
-  CH_PAY[channel].forEach(k=>{ const b=document.createElement('button'); b.textContent=PAYMENTS[k]; b.className=(k==='BNA'?'bna':(k==='PEDIDOSYA'||k==='RAPPI'?'app':'')); b.disabled=!cart.length||missing; b.onclick=()=>checkout(k); pay.appendChild(b); });
+  CH_PAY[t.channel].forEach(k=>{ const b=document.createElement('button'); b.textContent=PAYMENTS[k]; b.className=(k==='BNA'?'bna':(k==='PEDIDOSYA'||k==='RAPPI'?'app':'')); b.disabled=!t.cart.length||missing; b.onclick=()=>checkout(k); pay.appendChild(b); });
   if(missing) say('Hay productos sin precio para este canal.', false);
+  persist();
 }
-function add(id, extra){ const p=byId[id]; if(!p) return;
+function add(id, extra){ const p=byId[id]; if(!p) return; const cart=T().cart;
   if(p.unit==='KG'){ cart.push(Object.assign({product_id:id}, extra)); }
   else { const l=cart.find(x=>x.product_id===id); if(l) l.qty++; else cart.push({product_id:id, qty:1}); }
-  render(); say('+ '+p.name, true); $('scan').focus();
+  render(); say('+ '+p.name+' ('+T().name+')', true); $('scan').focus();
 }
+function setPreset(g){ presetG=g; document.querySelectorAll('[data-g]').forEach(b=>b.classList.toggle('sel', +b.dataset.g===g)); }
 document.addEventListener('click', e=>{
   const a=e.target.closest('[data-add]'); if(a){ add(+a.dataset.add); return; }
+  const g=e.target.closest('[data-g]'); if(g){ setPreset(presetG===+g.dataset.g?0:+g.dataset.g); $('manual-g').value=''; return; }
   const k=e.target.closest('[data-kg]'); if(k){
-    let kg=weightKg, manual=false;
-    const mk=parseFloat(($('manual-kg').value||'').replace(',','.'));
-    if((!scaleOn || kg<=0) && mk>0){ kg=mk; manual=true; }
-    if(!(kg>0)){ say('No hay peso. Poné el producto en la balanza o tipeá el peso.', false); return; }
-    add(+k.dataset.kg, {weight_g: Math.round(kg*1000), manual}); $('manual-kg').value=''; return; }
-  const rm=e.target.closest('[data-rm]'); if(rm){ cart.splice(+rm.dataset.rm,1); render(); return; }
-  const q=e.target.closest('[data-q]'); if(q){ const l=cart[+q.dataset.q]; l.qty+=(+q.dataset.d); if(l.qty<1) cart.splice(+q.dataset.q,1); render(); return; }
-  const ch=e.target.closest('[data-ch]'); if(ch){ channel=ch.dataset.ch; document.querySelectorAll('#chan button').forEach(b=>b.classList.toggle('sel', b===ch)); render(); }
+    let grams=weightG, manual=false;
+    const typed=parseInt(($('manual-g').value||'').replace(/\D/g,''),10);
+    if(typed>0){ grams=typed; manual=true; } else if(presetG>0 && (!scaleOn || grams<=0)){ grams=presetG; manual=true; }
+    if(!(grams>0)){ say('No hay peso. Poné el producto en la balanza o elegí los gramos.', false); return; }
+    add(+k.dataset.kg, {weight_g: grams, manual}); $('manual-g').value=''; setPreset(0); return; }
+  const rm=e.target.closest('[data-rm]'); if(rm){ T().cart.splice(+rm.dataset.rm,1); render(); return; }
+  const q=e.target.closest('[data-q]'); if(q){ const l=T().cart[+q.dataset.q]; l.qty+=(+q.dataset.d); if(l.qty<1) T().cart.splice(+q.dataset.q,1); render(); return; }
+  const ch=e.target.closest('[data-ch]'); if(ch){ T().channel=ch.dataset.ch; render(); }
 });
+$('seller').onchange=()=>{ T().seller=$('seller').value; render(); };
 // Lector de códigos: escribe el número y manda Enter.
 $('scan').addEventListener('keydown', e=>{
   if(e.key!=='Enter') return; e.preventDefault();
@@ -200,17 +246,18 @@ $('scan').addEventListener('input', ()=>{
   const v=$('scan').value.trim().toLowerCase(), r=$('results');
   if(v.length<2 || /^\d+(\*\d*)?$/.test(v)){ r.style.display='none'; return; }
   const hits=PRODUCTS.filter(p=>p.name.toLowerCase().includes(v)).slice(0,12);
-  r.innerHTML=hits.map(p=>`<div data-add="${p.id}">${p.code} · ${p.name} · ${priceOf(p)==null?'sin precio':money(priceOf(p))}${p.unit==='KG'?' el kg':''}</div>`).join('');
+  r.innerHTML=hits.map(p=>`<div data-add="${p.id}">${p.code} · ${p.name} · ${priceOf(p)==null?'sin precio':(p.unit==='KG'?money(priceOf(p)/10)+' c/100 g':money(priceOf(p)))}</div>`).join('');
   r.style.display=hits.length?'block':'none';
 });
 async function checkout(pay){
-  const btns=document.querySelectorAll('#pay button'); btns.forEach(b=>b.disabled=true);
+  const t=T(); document.querySelectorAll('#pay button').forEach(b=>b.disabled=true);
   try{
     const r=await fetch('{{ url_for("pos_api_sale") }}',{method:'POST',headers:{'Content-Type':'application/json'},credentials:'same-origin',
-      body:JSON.stringify({channel, payment:pay, items:cart})});
+      body:JSON.stringify({channel:t.channel, payment:pay, seller:t.seller, items:t.cart})});
     const j=await r.json();
     if(!j.ok){ say(j.error||'No se pudo guardar.', false); render(); return; }
-    cart=[]; render(); say('Venta guardada: '+money(j.total)+' · '+PAYMENTS[pay], true); loadSummary();
+    const done=t.name; if(tabs.length>1){ tabs.splice(cur,1); cur=Math.max(0,cur-1); } else { tabs[0]=newTab(); }
+    render(); say(done+' guardada: '+money(j.total)+' · '+PAYMENTS[pay], true); loadSummary();
   }catch(e){ say('Sin conexión: la venta no se guardó. Probá de nuevo.', false); render(); }
   $('scan').focus();
 }
@@ -223,7 +270,7 @@ async function loadSummary(){
 let port=null, writer=null, poll=null, raw='';
 $('baud').value = localStorage.getItem('pos_baud') || '9600';
 function setScale(on, text){ scaleOn=on; $('sc-dot').className='dot'+(on?' on':''); $('sc-state').lastChild.textContent=text; }
-function showWeight(kg){ weightKg=kg; $('weight').textContent=kg.toFixed(3).replace('.',',')+' kg'; }
+function showWeight(kg){ weightG=Math.round(kg*1000); $('weight').textContent=weightG.toLocaleString('es-AR')+' g'; }
 async function openPort(p){
   port=p; await port.open({baudRate:+$('baud').value, dataBits:8, stopBits:1, parity:'none'});
   localStorage.setItem('pos_baud', $('baud').value);
@@ -264,15 +311,19 @@ PRODUCTS_HTML = """
 <h2>Productos y precios</h2>
 {% if msg %}<div class="box" style="border-color:#7ad2a4;background:#dff5e6;"><b>{{ msg }}</b></div>{% endif %}
 {% if err %}<div class="box" style="border-color:#ffb866;background:#ffe6d6;"><b>Error:</b> {{ err }}</div>{% endif %}
+{% if is_admin %}<form method="post" class="box" style="margin:8px 0;"><input type="hidden" name="action" value="public">
+  <label><input type="checkbox" name="on" value="1" {% if public %}checked{% endif %} onchange="this.form.submit()">
+  Mostrar Ventas y Stock a supervisores y colaboradores</label>
+  <span class="muted">{{ 'Hoy lo ven todos.' if public else 'Hoy lo ves solo vos.' }}</span></form>{% endif %}
 <form method="post" style="display:inline;"><input type="hidden" name="action" value="seed">
   <button class="btn">{{ 'Cargar lista de noviembre 2026' if not rows else 'Agregar los que falten de la lista de noviembre 2026' }}</button></form>
 <div class="muted" style="margin:6px 0 10px;">Precio de PedidosYa/Rappi: ya incluye la comisión. Por kilo para el chipá horneado.
   El código corto se tipea en la venta; el código de barras puede ser el de fábrica (escanealo en el campo) o el interno que arma el programa.</div>
 <form method="post"><input type="hidden" name="action" value="save">
 <table class="t">
-  <tr><th>Código</th><th>Producto</th><th>Unidad</th><th>Costo</th><th>Local</th><th>PedidosYa / Rappi</th><th>Mayorista</th><th>Código de barras</th><th>Botón</th><th>Activo</th></tr>
+  <tr><th>Código</th><th>Producto</th><th>Unidad</th><th>Costo</th><th>Local</th><th>PedidosYa / Rappi</th><th>Mayorista</th><th>Código de barras</th><th>Botón</th><th>Stock en</th><th>Activo</th></tr>
   {% for r in rows %}
-    {% if loop.first or r.category != rows[loop.index0 - 1].category %}<tr class="cat"><td colspan="10">{{ r.category }}</td></tr>{% endif %}
+    {% if loop.first or r.category != rows[loop.index0 - 1].category %}<tr class="cat"><td colspan="11">{{ r.category }}</td></tr>{% endif %}
   <tr>
     <td>{{ r.code }}</td>
     <td><input name="name_{{ r.id }}" value="{{ r.name }}" maxlength="120"></td>
@@ -283,6 +334,8 @@ PRODUCTS_HTML = """
     <td><input class="n" name="whole_{{ r.id }}" value="{{ r.price_wholesale if r.price_wholesale is not none else '' }}"></td>
     <td><input name="bar_{{ r.id }}" value="{{ r.barcode or '' }}" maxlength="20" style="max-width:150px;"></td>
     <td><input type="checkbox" name="quick_{{ r.id }}" {% if r.quick %}checked{% endif %}></td>
+    <td style="white-space:nowrap;"><input type="checkbox" name="stk_{{ r.id }}" title="Aparece en la carga de producción" {% if r.in_stock %}checked{% endif %}>
+      <select name="su_{{ r.id }}">{% for k, v in stock_units.items() %}<option value="{{ k }}" {% if r.stock_unit == k %}selected{% endif %}>{{ v }}</option>{% endfor %}</select></td>
     <td><input type="checkbox" name="act_{{ r.id }}" {% if r.is_active %}checked{% endif %}></td>
   </tr>
   {% endfor %}
@@ -301,6 +354,27 @@ PRODUCTS_HTML = """
   <label>Mayorista<br><input name="whole" style="width:80px;"></label>
   <button class="btn">Agregar</button>
 </form>
+</body></html>
+"""
+
+STOCK_HTML = """
+<!doctype html>
+<html lang="es">
+<head><meta charset="utf-8"><title>Producción - PORA</title>{{ base_css|safe }}
+<style>.t{border-collapse:collapse;font-size:14px;} .t td,.t th{padding:5px 10px;border-bottom:1px solid #eee;text-align:left;}</style></head>
+<body>
+<a href="{{ url_for('pos_index') }}">&larr; Volver a Ventas</a>
+<h2>Producción del {{ day_txt }}</h2>
+<form method="get" style="margin-bottom:10px;">Día <input type="date" name="d" value="{{ day }}"> <button class="btn">Ver</button></form>
+<div class="muted">La cargan los chicos desde el celular, en PORA Mobile &rarr; "Cargar producción".</div>
+<h3>Total del día</h3>
+<table class="t">{% for r in totals %}<tr><td>{{ r.what }}</td><td><b>{{ r.qty }}</b></td></tr>{% endfor %}
+{% if not totals %}<tr><td class="muted">Sin producción cargada.</td></tr>{% endif %}</table>
+<h3>Detalle</h3>
+<table class="t"><tr><th>Hora</th><th>Quién</th><th>Producto</th><th>Cantidad</th><th>Nota</th><th></th></tr>
+{% for e in entries %}<tr><td>{{ e.time }}</td><td>{{ e.who }}</td><td>{{ e.what }}</td><td>{{ e.qty }}</td><td>{{ e.note }}</td>
+<td><form method="post" style="margin:0;" onsubmit="return confirm('¿Borrar esta carga?');"><input type="hidden" name="action" value="delete">
+<input type="hidden" name="id" value="{{ e.id }}"><button>Borrar</button></form></td></tr>{% endfor %}</table>
 </body></html>
 """
 
@@ -328,6 +402,82 @@ Para lo que se vende suelto, imprimí 1 de cada uno y armá una planilla plastif
 """
 
 
+M_STOCK_HTML = """
+<!doctype html>
+<html lang="es">
+<head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Producción</title>
+{{ mobile_css|safe }}
+<style>
+  select{width:100%;padding:14px;border-radius:16px;border:1px solid rgba(255,255,255,.14);background:#101018;color:#fff;font-size:16px;}
+  .kv{display:flex;justify-content:space-between;gap:10px;padding:8px 0;border-bottom:1px solid rgba(255,255,255,.08);font-size:14px;}
+  .units{display:flex;gap:8px;} .units label{flex:1;margin:0;text-align:center;padding:10px;border:1px solid rgba(255,255,255,.2);border-radius:12px;font-size:14px;color:#fff;}
+  .units input{width:auto;margin-right:6px;}
+</style></head>
+<body><div class="wrap"><div class="card">
+  <div style="margin-bottom:12px;"><a class="btn2" href="{{ url_for('m_menu') }}">&larr; Volver</a></div>
+  <div class="title">Cargar producción</div>
+  <div class="sub">Lo que vas haciendo: kilos, unidades o docenas.</div>
+  {% if msg %}<div class="ok">{{ msg }}</div>{% endif %}
+  {% if err %}<div class="err">{{ err }}</div>{% endif %}
+  <form method="post" class="grid" autocomplete="off">
+    <label>Producto</label>
+    <select name="product_id" id="prod" required>
+      <option value="">Elegí...</option>
+      {% for cat, items in groups %}<optgroup label="{{ cat }}">
+        {% for p in items %}<option value="{{ p.id }}" data-u="{{ p.stock_unit }}">{{ p.name }}</option>{% endfor %}
+      </optgroup>{% endfor %}
+    </select>
+    <label>Cantidad</label>
+    <input name="qty" inputmode="decimal" required placeholder="Ej.: 2,5">
+    <div class="units">
+      {% for k, v in units.items() %}<label><input type="radio" name="unit" value="{{ k }}" {% if k == 'UNIT' %}checked{% endif %}>{{ v }}</label>{% endfor %}
+    </div>
+    <label>Nota (opcional)</label>
+    <input name="note" maxlength="150" placeholder="Ej.: tanda de la mañana">
+    <button class="btn" type="submit" style="margin-top:12px;">Guardar</button>
+  </form>
+  <h3 style="margin-top:22px;">Hoy</h3>
+  {% for r in today_rows %}<div class="kv"><span>{{ r.time }} · {{ r.who }} · {{ r.what }}</span><b>{{ r.qty }}</b></div>{% endfor %}
+  {% if not today_rows %}<div class="muted">Todavía no se cargó nada hoy.</div>{% endif %}
+</div></div>
+<script>
+document.getElementById('prod').onchange=function(){ var o=this.selectedOptions[0]; if(!o||!o.dataset.u) return;
+  var r=document.querySelector('input[name=unit][value='+o.dataset.u+']'); if(r) r.checked=true; };
+</script>
+</body></html>
+"""
+
+
+def register_pos_mobile_routes(app, *, mobile_login_required, mobile_current_user, MOBILE_BASE_CSS):
+    @app.route("/m/stock", methods=["GET", "POST"], endpoint="m_stock")
+    @mobile_login_required
+    def m_stock():
+        ensure_tables()
+        u = mobile_current_user()
+        if not can_use_pos(u):
+            return redirect(url_for("m_menu"))
+        today = local_today()
+        msg = err = None
+        if request.method == "POST":
+            try:
+                e = add_stock(u, request.form.get("product_id"), request.form.get("qty"), request.form.get("unit"),
+                              request.form.get("note"), today)
+                msg = f"Guardado: {e.product_name} {qty_txt(e.qty, e.unit)}."
+            except ValueError as ex:
+                db.session.rollback()
+                err = str(ex)
+        products = (PosProduct.query.filter_by(is_active=True, in_stock=True)
+                    .order_by(PosProduct.code.asc()).all())
+        groups = {}
+        for p in products:
+            groups.setdefault(p.category, []).append(p)
+        rows = StockEntry.query.filter_by(day=today).order_by(StockEntry.created_at.desc()).limit(30).all()
+        return render_template_string(
+            M_STOCK_HTML, mobile_css=MOBILE_BASE_CSS, groups=list(groups.items()), units=STOCK_UNITS, msg=msg, err=err,
+            today_rows=[{"time": r.created_at.strftime("%H:%M"), "who": r.employee, "what": r.product_name,
+                         "qty": qty_txt(r.qty, r.unit)} for r in rows])
+
+
 def _int_or_none(v):
     v = (v or "").replace(".", "").replace("$", "").strip()
     return int(v) if v.isdigit() else None
@@ -337,6 +487,19 @@ def register_pos_routes(app, *, login_required, current_user, BASE_CSS):
 
     def _me():
         return current_user() if current_user else None
+
+    def _allowed():
+        return can_use_pos(_me())
+
+    def _sellers(me):
+        from models.user import User
+
+        names = [u.username for u in User.query.filter_by(is_active=1).order_by(User.username.asc()).all()
+                 if (u.username or "").strip()]
+        if me is not None and me.username in names:
+            names.remove(me.username)
+            names.insert(0, me.username)
+        return names
 
     def _sorted_products(active_only: bool):
         q = PosProduct.query
@@ -349,6 +512,8 @@ def register_pos_routes(app, *, login_required, current_user, BASE_CSS):
     def pos_index():
         ensure_tables()
         me = _me()
+        if not _allowed():
+            return redirect(url_for("home"))
         today = local_today()
         products = _sorted_products(True)
         data = [{"id": p.id, "code": p.code, "name": p.name, "unit": p.unit, "price": p.price,
@@ -356,7 +521,8 @@ def register_pos_routes(app, *, login_required, current_user, BASE_CSS):
                 for p in products]
         last = (PosSale.query.filter_by(day=today).order_by(PosSale.id.desc()).limit(15).all())
         last_rows = [{"id": s.id, "time": s.created_at.strftime("%H:%M") if s.created_at else "",
-                      "channel": CHANNELS.get(s.channel, s.channel), "payment": PAYMENTS.get(s.payment, s.payment),
+                      "seller": s.seller or "", "channel": CHANNELS.get(s.channel, s.channel),
+                      "payment": PAYMENTS.get(s.payment, s.payment),
                       "total": "$ " + f"{s.total:,}".replace(",", "."), "status": s.status} for s in last]
         return render_template_string(
             POS_HTML, base_css=BASE_CSS, today_txt=today.strftime("%d/%m/%Y"), manager=can_manage_attendance(me),
@@ -365,14 +531,21 @@ def register_pos_routes(app, *, login_required, current_user, BASE_CSS):
             channels=CHANNELS, products_json=json.dumps(data, ensure_ascii=False),
             payments_json=json.dumps(PAYMENTS, ensure_ascii=False),
             ch_pay_json=json.dumps({k: list(v) for k, v in CHANNEL_PAYMENTS.items()}), last_sales=last_rows,
+            sellers=_sellers(me), me_json=json.dumps(me.username if me else "", ensure_ascii=False),
         )
 
     @app.route("/ventas/api/venta", methods=["POST"], endpoint="pos_api_sale")
     @login_required
     def pos_api_sale():
         me = _me()
+        if not _allowed():
+            return jsonify({"ok": False, "error": "Sin permiso."}), 403
+        payload = request.get_json(silent=True) or {}
+        seller = (payload.get("seller") or "").strip()
+        if seller not in _sellers(me):
+            seller = me.username if me else ""
         try:
-            sale = create_sale(request.get_json(silent=True) or {}, me.username if me else "", local_today())
+            sale = create_sale(payload, seller, local_today())
             return jsonify({"ok": True, "id": sale.id, "total": sale.total})
         except ValueError as ex:
             db.session.rollback()
@@ -381,12 +554,16 @@ def register_pos_routes(app, *, login_required, current_user, BASE_CSS):
     @app.route("/ventas/api/resumen", endpoint="pos_api_summary")
     @login_required
     def pos_api_summary():
+        if not _allowed():
+            return jsonify({"ok": False}), 403
         return jsonify(day_summary(local_today()))
 
     @app.route("/ventas/api/buscar", endpoint="pos_api_find")
     @login_required
     def pos_api_find():
         ensure_tables()
+        if not _allowed():
+            return jsonify({"ok": False}), 403
         p = find_by_scan(request.args.get("q") or "")
         if p is None:
             return jsonify({"ok": False}), 404
@@ -396,7 +573,7 @@ def register_pos_routes(app, *, login_required, current_user, BASE_CSS):
     @login_required
     def pos_void():
         me = _me()
-        if not can_manage_attendance(me):
+        if not (_allowed() and can_manage_attendance(me)):
             return Response("Solo admin o supervisor.", status=403)
         sale = db.session.get(PosSale, int(request.form.get("id") or 0))
         if sale is not None:
@@ -411,13 +588,18 @@ def register_pos_routes(app, *, login_required, current_user, BASE_CSS):
     def pos_products():
         ensure_tables()
         me = _me()
-        if not can_manage_attendance(me):
+        if not (_allowed() and can_manage_attendance(me)):
             return redirect(url_for("pos_index"))
         msg = err = None
         if request.method == "POST":
             action = request.form.get("action") or ""
             try:
-                if action == "seed":
+                if action == "public":
+                    if me.role != "admin":
+                        raise ValueError("Solo el admin cambia esto.")
+                    set_public(bool(request.form.get("on")))
+                    msg = "Ventas y Stock ahora " + ("los ven todos." if is_public() else "los ves solo vos.")
+                elif action == "seed":
                     new, _upd = load_seed()
                     msg = f"Listo: {new} producto(s) agregados."
                 elif action == "save":
@@ -439,6 +621,9 @@ def register_pos_routes(app, *, login_required, current_user, BASE_CSS):
                             raise ValueError(f"{p.name}: el código {bar} ya lo usa otro producto.")
                         p.barcode = bar or None
                         p.quick = bool(request.form.get(f"quick_{p.id}"))
+                        p.in_stock = bool(request.form.get(f"stk_{p.id}"))
+                        su = request.form.get(f"su_{p.id}") or p.stock_unit
+                        p.stock_unit = su if su in STOCK_UNITS else "UNIT"
                         p.is_active = bool(request.form.get(f"act_{p.id}"))
                     db.session.commit()
                     msg = "Cambios guardados."
@@ -464,12 +649,42 @@ def register_pos_routes(app, *, login_required, current_user, BASE_CSS):
                 err = str(ex)
         rows = sorted(_sorted_products(False), key=lambda p: (p.code // 100, p.code))
         cats = sorted({p.category for p in rows})
-        return render_template_string(PRODUCTS_HTML, base_css=BASE_CSS, rows=rows, categories=cats, msg=msg, err=err)
+        return render_template_string(PRODUCTS_HTML, base_css=BASE_CSS, rows=rows, categories=cats, msg=msg, err=err,
+                                      public=is_public(), is_admin=(me.role == "admin"), stock_units=STOCK_UNITS)
+
+    @app.route("/ventas/stock", methods=["GET", "POST"], endpoint="pos_stock")
+    @login_required
+    def pos_stock():
+        ensure_tables()
+        me = _me()
+        if not (_allowed() and can_manage_attendance(me)):
+            return redirect(url_for("pos_index"))
+        if request.method == "POST" and request.form.get("action") == "delete":
+            e = db.session.get(StockEntry, int(request.form.get("id") or 0))
+            if e is not None:
+                db.session.delete(e)
+                db.session.commit()
+        try:
+            day = date.fromisoformat((request.args.get("d") or "")[:10])
+        except ValueError:
+            day = local_today()
+        entries = StockEntry.query.filter_by(day=day).order_by(StockEntry.created_at.asc()).all()
+        totals = {}
+        for e in entries:
+            k = (e.product_name, e.unit)
+            totals[k] = totals.get(k, 0) + e.qty
+        return render_template_string(STOCK_HTML, base_css=BASE_CSS, day=day.isoformat(), day_txt=day.strftime("%d/%m/%Y"),
+                                      entries=[{"id": e.id, "time": e.created_at.strftime("%H:%M"), "who": e.employee,
+                                                "what": e.product_name, "qty": qty_txt(e.qty, e.unit), "note": e.note or ""}
+                                               for e in entries],
+                                      totals=[{"what": k[0], "qty": qty_txt(v, k[1])} for k, v in sorted(totals.items())])
 
     @app.route("/ventas/etiquetas", endpoint="pos_labels")
     @login_required
     def pos_labels():
         ensure_tables()
+        if not (_allowed() and can_manage_attendance(_me())):
+            return redirect(url_for("pos_index"))
         rows = [p for p in _sorted_products(True) if p.unit != "KG"]
         return render_template_string(LABELS_HTML, base_css=BASE_CSS, rows=rows)
 
@@ -483,6 +698,8 @@ def register_pos_routes(app, *, login_required, current_user, BASE_CSS):
         from reportlab.pdfgen import canvas
 
         ensure_tables()
+        if not (_allowed() and can_manage_attendance(_me())):
+            return Response("Sin permiso.", status=403)
         show_price = bool(request.form.get("price"))
         items = []
         for p in _sorted_products(True):

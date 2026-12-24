@@ -6,7 +6,7 @@ import os
 from datetime import date, datetime
 
 from extensions import db
-from models.pos import PosProduct, PosSale, PosSaleItem
+from models.pos import PosProduct, PosSale, PosSaleItem, StockEntry
 
 CHANNELS = {"LOCAL": "Local", "PEDIDOSYA": "PedidosYa", "RAPPI": "Rappi", "MAYORISTA": "Mayorista"}
 PAYMENTS = {"EFECTIVO": "Efectivo", "MP": "Mercado Pago", "BNA": "BNA (acreditación diferida)",
@@ -14,13 +14,15 @@ PAYMENTS = {"EFECTIVO": "Efectivo", "MP": "Mercado Pago", "BNA": "BNA (acreditac
 # Medios que se pueden usar en cada canal.
 CHANNEL_PAYMENTS = {"LOCAL": ("EFECTIVO", "MP", "BNA"), "MAYORISTA": ("EFECTIVO", "MP", "BNA"),
                     "PEDIDOSYA": ("PEDIDOSYA",), "RAPPI": ("RAPPI",)}
+STOCK_UNITS = {"KG": "kg", "UNIT": "unidades", "DOCENA": "docenas"}
+PUBLIC_KEY = "pos_public"  # PaySetting: "1" = Ventas y Stock visibles para todos
 SEED_FILE = os.path.join(os.path.dirname(os.path.dirname(__file__)), "data", "pos_productos.json")
 _ready = {"ok": False}
 
 
 def ensure_tables() -> None:
     if not _ready["ok"]:
-        for model in (PosProduct, PosSale, PosSaleItem):
+        for model in (PosProduct, PosSale, PosSaleItem, StockEntry):
             model.__table__.create(bind=db.engine, checkfirst=True)
         _ready["ok"] = True
 
@@ -49,7 +51,9 @@ def load_seed(replace_prices: bool = False) -> tuple[int, int]:
             p = PosProduct(code=it["code"], name=it["name"], category=it["category"], unit=it["unit"],
                            cost=it.get("cost"), price=it["price"], price_apps=it.get("price_apps"),
                            price_wholesale=it.get("price_wholesale"), description=it.get("description"),
-                           quick=bool(it.get("quick")), barcode=None if it["unit"] == "KG" else internal_barcode(it["code"]))
+                           quick=bool(it.get("quick")), barcode=None if it["unit"] == "KG" else internal_barcode(it["code"]),
+                           stock_unit="KG" if it["unit"] == "KG" else "UNIT",
+                           in_stock=it["category"] not in ("Bebidas", "Cafetería", "Combos", "Licuados"))
             db.session.add(p)
             new += 1
         elif replace_prices:
@@ -79,6 +83,61 @@ def find_by_scan(text: str) -> PosProduct | None:
     if p is None and len(t) == 13 and t.startswith("2"):
         p = PosProduct.query.filter_by(code=int(t[1:6]), is_active=True).first()
     return p
+
+
+def is_public() -> bool:
+    from models.attendance import PaySetting
+
+    try:
+        s = db.session.get(PaySetting, PUBLIC_KEY)
+    except Exception:  # noqa: BLE001
+        db.session.rollback()
+        return False
+    return bool(s and s.value == "1")
+
+
+def set_public(on: bool) -> None:
+    from models.attendance import PaySetting
+
+    s = db.session.get(PaySetting, PUBLIC_KEY)
+    if s is None:
+        db.session.add(PaySetting(key=PUBLIC_KEY, value="1" if on else "0"))
+    else:
+        s.value = "1" if on else "0"
+    db.session.commit()
+
+
+def can_use_pos(user) -> bool:
+    """Por ahora solo el admin. Cuando esté pulido, el admin lo abre a todos."""
+    if user is None or not int(getattr(user, "is_active", 1) or 0):
+        return False
+    return (user.role or "") == "admin" or is_public()
+
+
+def add_stock(user, product_id: int, qty_txt: str, unit: str, note: str, today: date) -> StockEntry:
+    ensure_tables()
+    p = db.session.get(PosProduct, int(product_id or 0))
+    if p is None or not p.is_active:
+        raise ValueError("Elegí un producto.")
+    unit = (unit or p.stock_unit or "UNIT").upper()
+    if unit not in STOCK_UNITS:
+        raise ValueError("Unidad inválida.")
+    try:
+        qty = float((qty_txt or "").replace(",", "."))
+    except ValueError:
+        raise ValueError("La cantidad no es válida.") from None
+    if qty <= 0 or qty > 10000:
+        raise ValueError("La cantidad no es válida.")
+    e = StockEntry(day=today, user_id=user.id, employee=user.username, product_id=p.id, product_name=p.name,
+                   qty=round(qty, 3), unit=unit, note=(note or "").strip()[:150] or None)
+    db.session.add(e)
+    db.session.commit()
+    return e
+
+
+def qty_txt(qty: float, unit: str) -> str:
+    n = f"{qty:,.3f}".rstrip("0").rstrip(".").replace(",", "X").replace(".", ",").replace("X", ".")
+    return f"{n} {STOCK_UNITS.get(unit, unit)}"
 
 
 def create_sale(payload: dict, seller: str, today: date) -> PosSale:

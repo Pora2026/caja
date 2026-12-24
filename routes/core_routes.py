@@ -183,10 +183,12 @@ def register_core_routes(
           <p class="d">Carga diaria + resumen + export + import.</p>
         </a>
 
+        {% if show_pos %}
         <a class="card" href="{{ url_for('pos_index') }}">
           <p class="t">Ventas</p>
           <p class="d">Mostrador: balanza, lector de códigos y botones rápidos.</p>
         </a>
+        {% endif %}
 
         <a class="card" href="{{ url_for('stock') }}">
           <p class="t">Control de Stock</p>
@@ -303,6 +305,7 @@ def register_core_routes(
     @app.route("/")
     @login_required
     def home():
+        from services.pos_service import can_use_pos
         from services.roles import role_label
 
         user = current_user()
@@ -310,6 +313,7 @@ def register_core_routes(
             HOME_HTML,
             username=user.username,
             role=role_label(user),
+            show_pos=can_use_pos(user),
         )
 
     @app.route("/stock")
