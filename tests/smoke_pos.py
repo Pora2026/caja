@@ -1,0 +1,77 @@
+"""Prueba manual del punto de venta: catálogo, venta con peso, canales y etiquetas.
+
+Uso: definir DATABASE_URL con una base temporal que tenga 'smoke' en el nombre.
+"""
+import os
+import sys
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+if "smoke" not in (os.environ.get("DATABASE_URL") or ""):
+    raise SystemExit("Definir DATABASE_URL con una base temporal 'smoke'.")
+
+import app as A  # noqa: E402
+from models.pos import PosProduct, PosSale  # noqa: E402
+from services.pos_service import internal_barcode  # noqa: E402
+
+app = A.app
+app.config["TESTING"] = True
+with app.app_context():
+    A.init_db()
+    A.db.create_all()
+    aid = A.User.query.filter_by(role="admin").first().id
+    uid = A.User.query.filter_by(role="user").first().id
+c = app.test_client()
+with c.session_transaction() as s:
+    s["user_id"] = aid
+
+assert "Todavía no hay productos" in c.get("/ventas").get_data(as_text=True)
+t = c.post("/ventas/productos", data={"action": "seed"}).get_data(as_text=True)
+assert "79 producto(s) agregados" in t, t[:300]
+with app.app_context():
+    clasico = PosProduct.query.filter_by(code=301).first()
+    coca = PosProduct.query.filter_by(code=212).first()
+    assert clasico.unit == "KG" and clasico.price == 27000 and clasico.price_apps == 34000
+    assert coca.barcode == internal_barcode(212) and len(coca.barcode) == 13
+    ids = (clasico.id, coca.id)
+page = c.get("/ventas").get_data(as_text=True)
+assert "Conectar balanza" in page and "Chipá clásico" in page.replace("clásico<small", "Chipá clásico<small") or "clásico" in page
+
+# Venta local: 325 g de chipá clásico + 2 Coca 500
+r = c.post("/ventas/api/venta", json={"channel": "LOCAL", "payment": "EFECTIVO",
+                                      "items": [{"product_id": ids[0], "weight_g": 325}, {"product_id": ids[1], "qty": 2}]})
+j = r.get_json()
+print("venta local:", j)
+assert j["ok"] and j["total"] == round(27000 * 0.325) + 2 * 2800
+# PedidosYa usa su precio; no deja cobrar en efectivo
+assert not c.post("/ventas/api/venta", json={"channel": "PEDIDOSYA", "payment": "EFECTIVO",
+                                             "items": [{"product_id": ids[0], "weight_g": 100}]}).get_json()["ok"]
+j = c.post("/ventas/api/venta", json={"channel": "PEDIDOSYA", "payment": "PEDIDOSYA",
+                                      "items": [{"product_id": ids[0], "weight_g": 100}]}).get_json()
+assert j["ok"] and j["total"] == 3400
+# Coca no tiene precio de apps
+assert "no tiene precio" in c.post("/ventas/api/venta", json={"channel": "RAPPI", "payment": "RAPPI",
+                                                            "items": [{"product_id": ids[1]}]}).get_json()["error"]
+j = c.post("/ventas/api/venta", json={"channel": "LOCAL", "payment": "BNA", "items": [{"product_id": ids[1]}]}).get_json()
+s = c.get("/ventas/api/resumen").get_json()
+print("resumen:", s)
+assert s["by_payment"]["EFECTIVO"] == 8775 + 5600 and s["by_payment"]["BNA"] == 2800 and s["by_payment"]["PEDIDOSYA"] == 3400
+
+# Anular
+with app.app_context():
+    sid = PosSale.query.filter_by(payment="BNA").first().id
+c.post("/ventas/anular", data={"id": sid, "reason": "error de carga"})
+assert c.get("/ventas/api/resumen").get_json()["by_payment"]["BNA"] == 0
+
+# Etiquetas
+r = c.post("/ventas/etiquetas.pdf", data={"price": "1", f"n_{ids[1]}": "3"})
+assert r.status_code == 200 and r.data[:4] == b"%PDF"
+open(os.path.join(os.environ.get("KIROCREW_SCRATCH", "."), "etiquetas_prueba.pdf"), "wb").write(r.data)
+
+# Colaborador vende pero no edita precios
+e = app.test_client()
+with e.session_transaction() as s2:
+    s2["user_id"] = uid
+assert e.get("/ventas").status_code == 200
+assert e.get("/ventas/productos").status_code == 302
+print("OK")

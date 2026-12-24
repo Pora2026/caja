@@ -183,6 +183,11 @@ def register_core_routes(
           <p class="d">Carga diaria + resumen + export + import.</p>
         </a>
 
+        <a class="card" href="{{ url_for('pos_index') }}">
+          <p class="t">Ventas</p>
+          <p class="d">Mostrador: balanza, lector de códigos y botones rápidos.</p>
+        </a>
+
         <a class="card" href="{{ url_for('stock') }}">
           <p class="t">Control de Stock</p>
           <p class="d">En construccion.</p>

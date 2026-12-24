@@ -1,0 +1,527 @@
+"""Punto de venta del mostrador: balanza por cable, lector de códigos y botones rápidos."""
+from __future__ import annotations
+
+import io
+import json
+from datetime import date
+
+from flask import Response, jsonify, redirect, render_template_string, request, url_for
+
+from extensions import db
+from models.pos import PosProduct, PosSale, PosSaleItem
+from services.attendance_quick_service import local_today
+from services.pos_service import (
+    CHANNEL_PAYMENTS,
+    CHANNELS,
+    PAYMENTS,
+    create_sale,
+    day_summary,
+    ensure_tables,
+    find_by_scan,
+    internal_barcode,
+    load_seed,
+    price_for,
+    void_sale,
+)
+from services.roles import can_manage_attendance
+
+POS_HTML = r"""
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<title>Ventas - PORA</title>
+{{ base_css|safe }}
+<style>
+  body{max-width:1400px;}
+  .pos{display:grid;grid-template-columns:1.25fr 1fr;gap:14px;align-items:start;}
+  @media (max-width:900px){.pos{grid-template-columns:1fr;}}
+  .panel{border:1px solid #ddd;border-radius:14px;padding:12px;background:#fafafa;}
+  .scale{display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;}
+  .weight{font-size:44px;font-weight:800;letter-spacing:1px;margin:4px 0;}
+  .dot{display:inline-block;width:10px;height:10px;border-radius:50%;background:#bbb;margin-right:6px;}
+  .dot.on{background:#1d7a46;}
+  .kg-btns{display:grid;grid-template-columns:repeat(3,1fr);gap:8px;margin-top:8px;}
+  .kg-btns button{padding:14px 6px;border-radius:12px;border:2px solid #5a2ca0;background:#fff;font-size:16px;font-weight:700;cursor:pointer;}
+  .kg-btns button small{display:block;font-weight:400;font-size:12px;color:#555;}
+  .kg-btns button:active{background:#f3efff;}
+  .scan{width:100%;font-size:20px;padding:10px;border-radius:10px;border:2px solid #bbb;box-sizing:border-box;}
+  .quick{display:grid;grid-template-columns:repeat(auto-fill,minmax(120px,1fr));gap:6px;margin-top:8px;}
+  .quick button{padding:10px 6px;border-radius:10px;border:1px solid #ccc;background:#fff;cursor:pointer;font-size:13px;min-height:52px;}
+  .quick button small{display:block;color:#666;font-size:11px;}
+  .chan{display:flex;gap:6px;flex-wrap:wrap;margin-bottom:8px;}
+  .chan button{padding:8px 12px;border-radius:10px;border:1px solid #bbb;background:#fff;cursor:pointer;font-weight:700;}
+  .chan button.sel{border:2px solid #5a2ca0;background:#f3efff;}
+  .cart{width:100%;border-collapse:collapse;font-size:14px;}
+  .cart td{padding:6px 4px;border-bottom:1px solid #e5e5e5;}
+  .cart td.r{text-align:right;white-space:nowrap;}
+  .cart button{border:1px solid #ccc;background:#fff;border-radius:6px;cursor:pointer;padding:2px 7px;}
+  .total{display:flex;justify-content:space-between;font-size:26px;font-weight:800;margin:10px 0;}
+  .pay{display:grid;grid-template-columns:1fr 1fr;gap:8px;}
+  .pay button{padding:16px 6px;border-radius:12px;border:0;background:#5a2ca0;color:#fff;font-size:16px;font-weight:700;cursor:pointer;}
+  .pay button.bna{background:#1f5fa8;}
+  .pay button.app{background:#c2410c;}
+  .msg{margin-top:8px;font-weight:700;min-height:20px;}
+  .msg.err{color:#b42318;} .msg.ok{color:#1d7a46;}
+  .results{border:1px solid #ddd;border-radius:10px;background:#fff;max-height:220px;overflow:auto;margin-top:4px;display:none;}
+  .results div{padding:6px 10px;cursor:pointer;border-bottom:1px solid #eee;}
+  .results div:hover{background:#f3efff;}
+  .sum td{padding:3px 8px;font-size:13px;} .muted{color:#666;font-size:12px;}
+  .manual{display:flex;gap:6px;align-items:center;margin-top:6px;font-size:13px;}
+  .manual input{width:90px;padding:4px;}
+  .raw{font-family:monospace;font-size:11px;color:#666;word-break:break-all;}
+</style>
+</head>
+<body>
+<div class="top">
+  <div>
+    <h2 style="margin:0;">Ventas · {{ today_txt }}</h2>
+    <a href="{{ url_for('home') }}">&larr; Volver al panel</a>
+    {% if manager %} · <a href="{{ url_for('pos_products') }}">Productos y precios</a> · <a href="{{ url_for('pos_labels') }}">Etiquetas</a>{% endif %}
+  </div>
+</div>
+
+{% if not products %}
+<div class="box" style="border-color:#e6b45b;background:#fff4d6;">Todavía no hay productos cargados.
+  {% if manager %}Entrá a <a href="{{ url_for('pos_products') }}">Productos y precios</a> y tocá "Cargar lista de noviembre 2026".{% endif %}</div>
+{% endif %}
+
+<div class="pos">
+ <div>
+  <div class="panel">
+    <div class="scale">
+      <div><b>Balanza</b> <span id="sc-state"><span class="dot" id="sc-dot"></span>sin conectar</span></div>
+      <div>
+        <select id="baud" title="Velocidad del puerto"><option>9600</option><option>4800</option><option>2400</option><option>19200</option></select>
+        <button class="btn" type="button" id="sc-connect">Conectar balanza</button>
+      </div>
+    </div>
+    <div class="weight" id="weight">0,000 kg</div>
+    <div class="manual">Peso a mano (si la balanza no conecta): <input id="manual-kg" inputmode="decimal" placeholder="0,325"> kg</div>
+    <div class="kg-btns">
+      {% for p in kg_products %}
+      <button type="button" data-kg="{{ p.id }}">{{ p.name.replace('Chipá ', '') }}<small>$ {{ '{:,}'.format(p.price).replace(',', '.') }} el kg</small></button>
+      {% endfor %}
+    </div>
+    <div class="muted" style="margin-top:4px;">Poné el chipá en la balanza y tocá el tipo. El importe se calcula solo.</div>
+    <div class="raw" id="raw"></div>
+  </div>
+
+  <div class="panel" style="margin-top:12px;">
+    <b>Escanear o tipear código</b> <span class="muted">(o buscar por nombre)</span>
+    <input class="scan" id="scan" autocomplete="off" placeholder="Pasá el lector o escribí 212, café, coca...">
+    <div class="results" id="results"></div>
+    <div class="quick">
+      {% for p in quick_products %}
+      <button type="button" data-add="{{ p.id }}">{{ p.name }}<small>$ {{ '{:,}'.format(p.price).replace(',', '.') }}</small></button>
+      {% endfor %}
+    </div>
+  </div>
+ </div>
+
+ <div class="panel">
+  <div class="chan" id="chan">
+    {% for k, v in channels.items() %}<button type="button" data-ch="{{ k }}" class="{{ 'sel' if k == 'LOCAL' else '' }}">{{ v }}</button>{% endfor %}
+  </div>
+  <table class="cart" id="cart"></table>
+  <div class="total"><span>Total</span><span id="total">$ 0</span></div>
+  <div class="pay" id="pay"></div>
+  <div class="msg" id="msg"></div>
+  <hr>
+  <b>Hoy</b> <span class="muted" id="sum-count"></span>
+  <table class="sum" id="sum"></table>
+  <details style="margin-top:8px;"><summary>Últimas ventas</summary>
+    <table class="cart" style="font-size:12px;">
+      {% for s in last_sales %}
+      <tr><td>{{ s.time }}</td><td>{{ s.channel }} · {{ s.payment }}</td><td class="r">{{ s.total }}</td>
+        <td>{% if s.status == 'ANULADA' %}<span style="color:#b42318;">anulada</span>{% elif manager %}
+          <form method="post" action="{{ url_for('pos_void') }}" style="margin:0;" onsubmit="var r=prompt('Motivo de la anulación');if(!r)return false;this.reason.value=r;">
+            <input type="hidden" name="id" value="{{ s.id }}"><input type="hidden" name="reason"><button>Anular</button></form>{% endif %}</td></tr>
+      {% endfor %}
+    </table>
+  </details>
+ </div>
+</div>
+
+<script>
+const PRODUCTS = {{ products_json|safe }};
+const PAYMENTS = {{ payments_json|safe }};
+const CH_PAY = {{ ch_pay_json|safe }};
+const byId = {}; PRODUCTS.forEach(p => byId[p.id] = p);
+let channel = 'LOCAL', cart = [], weightKg = 0, scaleOn = false;
+const $ = id => document.getElementById(id);
+const money = v => '$ ' + Math.round(v).toLocaleString('es-AR');
+function priceOf(p){ return channel==='PEDIDOSYA'||channel==='RAPPI' ? p.price_apps : (channel==='MAYORISTA' ? (p.price_wholesale||p.price) : p.price); }
+function say(t, ok){ const m=$('msg'); m.textContent=t; m.className='msg '+(ok?'ok':'err'); if(ok){setTimeout(()=>{if(m.textContent===t)m.textContent='';},2500);} }
+function lineTotal(l){ const p=byId[l.product_id], pr=priceOf(p); if(pr==null) return null; return p.unit==='KG' ? pr*l.weight_g/1000 : pr*l.qty; }
+function render(){
+  const t=$('cart'); t.innerHTML=''; let total=0, missing=false;
+  cart.forEach((l,i)=>{
+    const p=byId[l.product_id], lt=lineTotal(l); if(lt==null) missing=true; else total+=lt;
+    const what = p.unit==='KG' ? `${p.name} ${(l.weight_g/1000).toFixed(3).replace('.',',')} kg${l.manual?' ✍':''}` : p.name;
+    const qty = p.unit==='KG' ? '' : `<button data-q="${i}" data-d="-1">−</button> ${l.qty} <button data-q="${i}" data-d="1">+</button>`;
+    t.insertAdjacentHTML('beforeend', `<tr><td>${what}</td><td class="r">${qty}</td><td class="r">${lt==null?'sin precio':money(lt)}</td><td><button data-rm="${i}">✕</button></td></tr>`);
+  });
+  $('total').textContent = money(total);
+  const pay=$('pay'); pay.innerHTML='';
+  CH_PAY[channel].forEach(k=>{ const b=document.createElement('button'); b.textContent=PAYMENTS[k]; b.className=(k==='BNA'?'bna':(k==='PEDIDOSYA'||k==='RAPPI'?'app':'')); b.disabled=!cart.length||missing; b.onclick=()=>checkout(k); pay.appendChild(b); });
+  if(missing) say('Hay productos sin precio para este canal.', false);
+}
+function add(id, extra){ const p=byId[id]; if(!p) return;
+  if(p.unit==='KG'){ cart.push(Object.assign({product_id:id}, extra)); }
+  else { const l=cart.find(x=>x.product_id===id); if(l) l.qty++; else cart.push({product_id:id, qty:1}); }
+  render(); say('+ '+p.name, true); $('scan').focus();
+}
+document.addEventListener('click', e=>{
+  const a=e.target.closest('[data-add]'); if(a){ add(+a.dataset.add); return; }
+  const k=e.target.closest('[data-kg]'); if(k){
+    let kg=weightKg, manual=false;
+    const mk=parseFloat(($('manual-kg').value||'').replace(',','.'));
+    if((!scaleOn || kg<=0) && mk>0){ kg=mk; manual=true; }
+    if(!(kg>0)){ say('No hay peso. Poné el producto en la balanza o tipeá el peso.', false); return; }
+    add(+k.dataset.kg, {weight_g: Math.round(kg*1000), manual}); $('manual-kg').value=''; return; }
+  const rm=e.target.closest('[data-rm]'); if(rm){ cart.splice(+rm.dataset.rm,1); render(); return; }
+  const q=e.target.closest('[data-q]'); if(q){ const l=cart[+q.dataset.q]; l.qty+=(+q.dataset.d); if(l.qty<1) cart.splice(+q.dataset.q,1); render(); return; }
+  const ch=e.target.closest('[data-ch]'); if(ch){ channel=ch.dataset.ch; document.querySelectorAll('#chan button').forEach(b=>b.classList.toggle('sel', b===ch)); render(); }
+});
+// Lector de códigos: escribe el número y manda Enter.
+$('scan').addEventListener('keydown', e=>{
+  if(e.key!=='Enter') return; e.preventDefault();
+  const v=$('scan').value.trim(); if(!v) return;
+  let qty=1, code=v; const m=v.match(/^(\d+)\*(.+)$/); if(m){ qty=+m[1]; code=m[2]; }
+  const p = PRODUCTS.find(x=>x.barcode===code) || PRODUCTS.find(x=>String(x.code)===code)
+         || (code.length===13 && code[0]==='2' ? PRODUCTS.find(x=>x.code===+code.slice(1,6)) : null);
+  $('scan').value=''; $('results').style.display='none';
+  if(!p){ say('No encontré el código '+code+'.', false); return; }
+  if(p.unit==='KG'){ document.querySelector(`[data-kg="${p.id}"]`)?.click(); return; }
+  for(let i=0;i<qty;i++) add(p.id);
+});
+$('scan').addEventListener('input', ()=>{
+  const v=$('scan').value.trim().toLowerCase(), r=$('results');
+  if(v.length<2 || /^\d+(\*\d*)?$/.test(v)){ r.style.display='none'; return; }
+  const hits=PRODUCTS.filter(p=>p.name.toLowerCase().includes(v)).slice(0,12);
+  r.innerHTML=hits.map(p=>`<div data-add="${p.id}">${p.code} · ${p.name} · ${priceOf(p)==null?'sin precio':money(priceOf(p))}${p.unit==='KG'?' el kg':''}</div>`).join('');
+  r.style.display=hits.length?'block':'none';
+});
+async function checkout(pay){
+  const btns=document.querySelectorAll('#pay button'); btns.forEach(b=>b.disabled=true);
+  try{
+    const r=await fetch('{{ url_for("pos_api_sale") }}',{method:'POST',headers:{'Content-Type':'application/json'},credentials:'same-origin',
+      body:JSON.stringify({channel, payment:pay, items:cart})});
+    const j=await r.json();
+    if(!j.ok){ say(j.error||'No se pudo guardar.', false); render(); return; }
+    cart=[]; render(); say('Venta guardada: '+money(j.total)+' · '+PAYMENTS[pay], true); loadSummary();
+  }catch(e){ say('Sin conexión: la venta no se guardó. Probá de nuevo.', false); render(); }
+  $('scan').focus();
+}
+async function loadSummary(){
+  const j=await (await fetch('{{ url_for("pos_api_summary") }}',{credentials:'same-origin'})).json();
+  $('sum-count').textContent = `${j.count} venta(s) · ${money(j.total)}`;
+  $('sum').innerHTML = Object.entries(j.by_payment).filter(([k,v])=>v).map(([k,v])=>`<tr><td>${PAYMENTS[k]}</td><td style="text-align:right">${money(v)}</td></tr>`).join('');
+}
+// ---- Balanza por cable (Web Serial, Chrome o Edge en la PC) ----
+let port=null, writer=null, poll=null, raw='';
+$('baud').value = localStorage.getItem('pos_baud') || '9600';
+function setScale(on, text){ scaleOn=on; $('sc-dot').className='dot'+(on?' on':''); $('sc-state').lastChild.textContent=text; }
+function showWeight(kg){ weightKg=kg; $('weight').textContent=kg.toFixed(3).replace('.',',')+' kg'; }
+async function openPort(p){
+  port=p; await port.open({baudRate:+$('baud').value, dataBits:8, stopBits:1, parity:'none'});
+  localStorage.setItem('pos_baud', $('baud').value);
+  writer=port.writable.getWriter(); setScale(true,'conectada'); readLoop();
+  // Systel: la PC manda ENQ (0x05) y la balanza responde con el peso en ASCII.
+  poll=setInterval(()=>{ writer.write(new Uint8Array([5])).catch(()=>{}); }, 400);
+}
+async function readLoop(){
+  const reader=port.readable.getReader(), dec=new TextDecoder();
+  try{ while(true){ const {value,done}=await reader.read(); if(done) break;
+    raw=(raw+dec.decode(value)).slice(-120); $('raw').textContent='Balanza dice: '+raw.replace(/[\x00-\x1f]/g,'·');
+    const m=raw.match(/(\d{1,2}[.,]\d{3})(?!.*\d[.,]\d{3})/s); if(m) showWeight(parseFloat(m[1].replace(',','.')));
+  } } catch(e){} finally { reader.releaseLock(); setScale(false,'desconectada'); clearInterval(poll); }
+}
+$('sc-connect').onclick=async()=>{
+  if(!('serial' in navigator)){ say('Este navegador no conecta la balanza. Usá Chrome o Edge en la PC.', false); return; }
+  try{ await openPort(await navigator.serial.requestPort()); }catch(e){ say('No se conectó: '+e.message, false); }
+};
+if('serial' in navigator){ navigator.serial.getPorts().then(ps=>{ if(ps.length) openPort(ps[0]).catch(()=>{}); }); }
+render(); loadSummary(); $('scan').focus();
+</script>
+</body>
+</html>
+"""
+
+PRODUCTS_HTML = """
+<!doctype html>
+<html lang="es">
+<head><meta charset="utf-8"><title>Productos - PORA</title>{{ base_css|safe }}
+<style>
+  body{max-width:1400px;} .t{width:100%;border-collapse:collapse;font-size:13px;}
+  .t th{position:sticky;top:0;background:#f4f4f4;padding:6px;text-align:left;}
+  .t td{padding:4px;border-bottom:1px solid #eee;} .t input{width:100%;box-sizing:border-box;padding:4px;}
+  .t input.n{max-width:90px;text-align:right;} .cat td{background:#f3efff;font-weight:700;}
+</style></head>
+<body>
+<a href="{{ url_for('pos_index') }}">&larr; Volver a Ventas</a>
+<h2>Productos y precios</h2>
+{% if msg %}<div class="box" style="border-color:#7ad2a4;background:#dff5e6;"><b>{{ msg }}</b></div>{% endif %}
+{% if err %}<div class="box" style="border-color:#ffb866;background:#ffe6d6;"><b>Error:</b> {{ err }}</div>{% endif %}
+<form method="post" style="display:inline;"><input type="hidden" name="action" value="seed">
+  <button class="btn">{{ 'Cargar lista de noviembre 2026' if not rows else 'Agregar los que falten de la lista de noviembre 2026' }}</button></form>
+<div class="muted" style="margin:6px 0 10px;">Precio de PedidosYa/Rappi: ya incluye la comisión. Por kilo para el chipá horneado.
+  El código corto se tipea en la venta; el código de barras puede ser el de fábrica (escanealo en el campo) o el interno que arma el programa.</div>
+<form method="post"><input type="hidden" name="action" value="save">
+<table class="t">
+  <tr><th>Código</th><th>Producto</th><th>Unidad</th><th>Costo</th><th>Local</th><th>PedidosYa / Rappi</th><th>Mayorista</th><th>Código de barras</th><th>Botón</th><th>Activo</th></tr>
+  {% for r in rows %}
+    {% if loop.first or r.category != rows[loop.index0 - 1].category %}<tr class="cat"><td colspan="10">{{ r.category }}</td></tr>{% endif %}
+  <tr>
+    <td>{{ r.code }}</td>
+    <td><input name="name_{{ r.id }}" value="{{ r.name }}" maxlength="120"></td>
+    <td>{{ 'kg' if r.unit == 'KG' else 'unidad' }}</td>
+    <td><input class="n" name="cost_{{ r.id }}" value="{{ r.cost if r.cost is not none else '' }}"></td>
+    <td><input class="n" name="price_{{ r.id }}" value="{{ r.price }}"></td>
+    <td><input class="n" name="apps_{{ r.id }}" value="{{ r.price_apps if r.price_apps is not none else '' }}"></td>
+    <td><input class="n" name="whole_{{ r.id }}" value="{{ r.price_wholesale if r.price_wholesale is not none else '' }}"></td>
+    <td><input name="bar_{{ r.id }}" value="{{ r.barcode or '' }}" maxlength="20" style="max-width:150px;"></td>
+    <td><input type="checkbox" name="quick_{{ r.id }}" {% if r.quick %}checked{% endif %}></td>
+    <td><input type="checkbox" name="act_{{ r.id }}" {% if r.is_active %}checked{% endif %}></td>
+  </tr>
+  {% endfor %}
+</table>
+{% if rows %}<button class="btn" style="margin-top:10px;">Guardar cambios</button>{% endif %}
+</form>
+<h3>Agregar producto</h3>
+<form method="post" style="display:flex;gap:8px;flex-wrap:wrap;align-items:end;"><input type="hidden" name="action" value="add">
+  <label>Categoría<br><input name="category" required list="cats"></label>
+  <datalist id="cats">{% for c in categories %}<option value="{{ c }}">{% endfor %}</datalist>
+  <label>Nombre<br><input name="name" required maxlength="120"></label>
+  <label>Unidad<br><select name="unit"><option value="UNIT">Unidad</option><option value="KG">Kilo (balanza)</option></select></label>
+  <label>Costo<br><input name="cost" style="width:80px;"></label>
+  <label>Local<br><input name="price" required style="width:80px;"></label>
+  <label>PedidosYa/Rappi<br><input name="apps" style="width:80px;"></label>
+  <label>Mayorista<br><input name="whole" style="width:80px;"></label>
+  <button class="btn">Agregar</button>
+</form>
+</body></html>
+"""
+
+LABELS_HTML = """
+<!doctype html>
+<html lang="es">
+<head><meta charset="utf-8"><title>Etiquetas - PORA</title>{{ base_css|safe }}
+<style>.t{border-collapse:collapse;font-size:13px;} .t td{padding:4px 8px;border-bottom:1px solid #eee;} .t input{width:60px;}</style></head>
+<body>
+<a href="{{ url_for('pos_index') }}">&larr; Volver a Ventas</a>
+<h2>Etiquetas con código de barras</h2>
+<div class="muted">Elegí cuántas etiquetas de cada producto. Sale una hoja A4 (3 x 8 por hoja) para imprimir en cualquier impresora.
+Para lo que se vende suelto, imprimí 1 de cada uno y armá una planilla plastificada junto a la caja.</div>
+<form method="post" action="{{ url_for('pos_labels_pdf') }}" target="_blank">
+<label style="display:block;margin:8px 0;"><input type="checkbox" name="price" value="1" checked> Mostrar el precio en la etiqueta</label>
+<table class="t">
+  {% for r in rows %}
+    {% if loop.first or r.category != rows[loop.index0 - 1].category %}<tr><td colspan="3"><b>{{ r.category }}</b></td></tr>{% endif %}
+    <tr><td>{{ r.code }}</td><td>{{ r.name }}</td><td><input name="n_{{ r.id }}" inputmode="numeric" placeholder="0"></td></tr>
+  {% endfor %}
+</table>
+<button class="btn" style="margin-top:10px;">Generar PDF</button>
+</form>
+</body></html>
+"""
+
+
+def _int_or_none(v):
+    v = (v or "").replace(".", "").replace("$", "").strip()
+    return int(v) if v.isdigit() else None
+
+
+def register_pos_routes(app, *, login_required, current_user, BASE_CSS):
+
+    def _me():
+        return current_user() if current_user else None
+
+    def _sorted_products(active_only: bool):
+        q = PosProduct.query
+        if active_only:
+            q = q.filter_by(is_active=True)
+        return q.order_by(PosProduct.code.asc()).all()
+
+    @app.route("/ventas", endpoint="pos_index")
+    @login_required
+    def pos_index():
+        ensure_tables()
+        me = _me()
+        today = local_today()
+        products = _sorted_products(True)
+        data = [{"id": p.id, "code": p.code, "name": p.name, "unit": p.unit, "price": p.price,
+                 "price_apps": p.price_apps, "price_wholesale": p.price_wholesale, "barcode": p.barcode or ""}
+                for p in products]
+        last = (PosSale.query.filter_by(day=today).order_by(PosSale.id.desc()).limit(15).all())
+        last_rows = [{"id": s.id, "time": s.created_at.strftime("%H:%M") if s.created_at else "",
+                      "channel": CHANNELS.get(s.channel, s.channel), "payment": PAYMENTS.get(s.payment, s.payment),
+                      "total": "$ " + f"{s.total:,}".replace(",", "."), "status": s.status} for s in last]
+        return render_template_string(
+            POS_HTML, base_css=BASE_CSS, today_txt=today.strftime("%d/%m/%Y"), manager=can_manage_attendance(me),
+            products=products, kg_products=[p for p in products if p.unit == "KG"],
+            quick_products=[p for p in products if p.quick and p.unit != "KG"],
+            channels=CHANNELS, products_json=json.dumps(data, ensure_ascii=False),
+            payments_json=json.dumps(PAYMENTS, ensure_ascii=False),
+            ch_pay_json=json.dumps({k: list(v) for k, v in CHANNEL_PAYMENTS.items()}), last_sales=last_rows,
+        )
+
+    @app.route("/ventas/api/venta", methods=["POST"], endpoint="pos_api_sale")
+    @login_required
+    def pos_api_sale():
+        me = _me()
+        try:
+            sale = create_sale(request.get_json(silent=True) or {}, me.username if me else "", local_today())
+            return jsonify({"ok": True, "id": sale.id, "total": sale.total})
+        except ValueError as ex:
+            db.session.rollback()
+            return jsonify({"ok": False, "error": str(ex)}), 400
+
+    @app.route("/ventas/api/resumen", endpoint="pos_api_summary")
+    @login_required
+    def pos_api_summary():
+        return jsonify(day_summary(local_today()))
+
+    @app.route("/ventas/api/buscar", endpoint="pos_api_find")
+    @login_required
+    def pos_api_find():
+        ensure_tables()
+        p = find_by_scan(request.args.get("q") or "")
+        if p is None:
+            return jsonify({"ok": False}), 404
+        return jsonify({"ok": True, "id": p.id, "name": p.name, "price": price_for(p, "LOCAL")})
+
+    @app.route("/ventas/anular", methods=["POST"], endpoint="pos_void")
+    @login_required
+    def pos_void():
+        me = _me()
+        if not can_manage_attendance(me):
+            return Response("Solo admin o supervisor.", status=403)
+        sale = db.session.get(PosSale, int(request.form.get("id") or 0))
+        if sale is not None:
+            try:
+                void_sale(sale, me.username, request.form.get("reason") or "")
+            except ValueError:
+                db.session.rollback()
+        return redirect(url_for("pos_index"))
+
+    @app.route("/ventas/productos", methods=["GET", "POST"], endpoint="pos_products")
+    @login_required
+    def pos_products():
+        ensure_tables()
+        me = _me()
+        if not can_manage_attendance(me):
+            return redirect(url_for("pos_index"))
+        msg = err = None
+        if request.method == "POST":
+            action = request.form.get("action") or ""
+            try:
+                if action == "seed":
+                    new, _upd = load_seed()
+                    msg = f"Listo: {new} producto(s) agregados."
+                elif action == "save":
+                    for p in PosProduct.query.all():
+                        if f"price_{p.id}" not in request.form:
+                            continue
+                        price = _int_or_none(request.form.get(f"price_{p.id}"))
+                        if price is None:
+                            raise ValueError(f"{p.name}: falta el precio local.")
+                        p.name = (request.form.get(f"name_{p.id}") or p.name).strip()[:120]
+                        p.cost = _int_or_none(request.form.get(f"cost_{p.id}"))
+                        p.price = price
+                        p.price_apps = _int_or_none(request.form.get(f"apps_{p.id}"))
+                        p.price_wholesale = _int_or_none(request.form.get(f"whole_{p.id}"))
+                        bar = (request.form.get(f"bar_{p.id}") or "").strip()
+                        if bar and not bar.isdigit():
+                            raise ValueError(f"{p.name}: el código de barras tiene que ser solo números.")
+                        if bar and PosProduct.query.filter(PosProduct.barcode == bar, PosProduct.id != p.id).first():
+                            raise ValueError(f"{p.name}: el código {bar} ya lo usa otro producto.")
+                        p.barcode = bar or None
+                        p.quick = bool(request.form.get(f"quick_{p.id}"))
+                        p.is_active = bool(request.form.get(f"act_{p.id}"))
+                    db.session.commit()
+                    msg = "Cambios guardados."
+                elif action == "add":
+                    cat = (request.form.get("category") or "Otros").strip()[:60]
+                    same = PosProduct.query.filter_by(category=cat).order_by(PosProduct.code.desc()).first()
+                    code = (same.code + 1) if same else (max([p.code for p in PosProduct.query.all()] or [0]) // 100 + 1) * 100 + 1
+                    while PosProduct.query.filter_by(code=code).first():
+                        code += 1
+                    price = _int_or_none(request.form.get("price"))
+                    if price is None:
+                        raise ValueError("Falta el precio local.")
+                    unit = "KG" if request.form.get("unit") == "KG" else "UNIT"
+                    db.session.add(PosProduct(code=code, name=(request.form.get("name") or "").strip()[:120], category=cat,
+                                              unit=unit, cost=_int_or_none(request.form.get("cost")), price=price,
+                                              price_apps=_int_or_none(request.form.get("apps")),
+                                              price_wholesale=_int_or_none(request.form.get("whole")),
+                                              barcode=None if unit == "KG" else internal_barcode(code)))
+                    db.session.commit()
+                    msg = f"Producto agregado con el código {code}."
+            except Exception as ex:  # noqa: BLE001
+                db.session.rollback()
+                err = str(ex)
+        rows = sorted(_sorted_products(False), key=lambda p: (p.code // 100, p.code))
+        cats = sorted({p.category for p in rows})
+        return render_template_string(PRODUCTS_HTML, base_css=BASE_CSS, rows=rows, categories=cats, msg=msg, err=err)
+
+    @app.route("/ventas/etiquetas", endpoint="pos_labels")
+    @login_required
+    def pos_labels():
+        ensure_tables()
+        rows = [p for p in _sorted_products(True) if p.unit != "KG"]
+        return render_template_string(LABELS_HTML, base_css=BASE_CSS, rows=rows)
+
+    @app.route("/ventas/etiquetas.pdf", methods=["POST"], endpoint="pos_labels_pdf")
+    @login_required
+    def pos_labels_pdf():
+        from reportlab.graphics import renderPDF
+        from reportlab.graphics.barcode import createBarcodeDrawing
+        from reportlab.lib.pagesizes import A4
+        from reportlab.lib.units import mm
+        from reportlab.pdfgen import canvas
+
+        ensure_tables()
+        show_price = bool(request.form.get("price"))
+        items = []
+        for p in _sorted_products(True):
+            n = _int_or_none(request.form.get(f"n_{p.id}")) or 0
+            if p.unit != "KG" and n > 0:
+                if not p.barcode:
+                    p.barcode = internal_barcode(p.code)
+                items += [p] * min(n, 200)
+        db.session.commit()
+        buf = io.BytesIO()
+        c = canvas.Canvas(buf, pagesize=A4)
+        w, h = A4
+        cols, rows_ = 3, 8
+        lw, lh = (w - 14 * mm) / cols, (h - 20 * mm) / rows_
+        for i, p in enumerate(items):
+            k = i % (cols * rows_)
+            if i and k == 0:
+                c.showPage()
+            x = 7 * mm + (k % cols) * lw
+            y = h - 10 * mm - (k // cols + 1) * lh
+            c.setStrokeColorRGB(0.8, 0.8, 0.8)
+            c.rect(x + 1 * mm, y + 1 * mm, lw - 2 * mm, lh - 2 * mm)
+            c.setFont("Helvetica-Bold", 8.5)
+            c.drawString(x + 4 * mm, y + lh - 7 * mm, p.name[:38])
+            if show_price:
+                c.setFont("Helvetica-Bold", 11)
+                c.drawRightString(x + lw - 4 * mm, y + lh - 13 * mm, "$ " + f"{p.price:,}".replace(",", "."))
+            code = p.barcode or internal_barcode(p.code)
+            kind = "EAN13" if len(code) == 13 else ("EAN8" if len(code) == 8 else "Code128")
+            value = code[:12] if kind == "EAN13" else (code[:7] if kind == "EAN8" else code)
+            d = createBarcodeDrawing(kind, value=value, barHeight=12 * mm, humanReadable=True, fontSize=8)
+            scale = min(1.0, (lw - 10 * mm) / d.width)
+            d.scale(scale, scale)
+            renderPDF.draw(d, c, x + (lw - d.width * scale) / 2, y + 3 * mm)
+            c.setFont("Helvetica", 7)
+            c.drawString(x + 4 * mm, y + lh - 11 * mm, f"Cód. {p.code}")
+        if not items:
+            c.setFont("Helvetica", 12)
+            c.drawString(20 * mm, h - 30 * mm, "No elegiste etiquetas.")
+        c.save()
+        return Response(buf.getvalue(), mimetype="application/pdf",
+                        headers={"Content-Disposition": 'inline; filename="etiquetas.pdf"'})

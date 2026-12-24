@@ -52,6 +52,7 @@ from routes.attendance_quick_routes import register_attendance_quick_routes
 from routes.rrhh_mobile_routes import register_rrhh_routes
 from routes.push_routes import register_push_routes
 from routes.consumption_mobile_routes import register_consumption_routes
+from routes.pos_routes import register_pos_routes
 from services.roles import register_role_context
 from routes.caja_routes import register_caja_routes
 from routes.wholesale_routes import register_wholesale_routes
@@ -1193,6 +1194,7 @@ register_consumption_routes(
     max_consumos=MAX_CONSUMOS,
 )
 register_role_context(app)
+register_pos_routes(app, login_required=login_required, current_user=current_user, BASE_CSS=BASE_CSS)
 
 register_attendance_quick_routes(
     app,
