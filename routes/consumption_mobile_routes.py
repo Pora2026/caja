@@ -89,8 +89,29 @@ M_CONS_ADMIN_HTML = """
     </form>
     {% endif %}
   </div>
+    {% if is_admin %}
+    <form method="post" style="margin-top:6px;" onsubmit="return confirm('¿Borrar este consumo?');">
+      <input type="hidden" name="id" value="{{ r.id }}"><button class="sbtn2" name="action" value="delete">Borrar</button>
+    </form>
+    {% endif %}
+  </div>
   {% endfor %}
   {% if not rows %}<div class="muted">No hay consumos pendientes.</div>{% endif %}
+
+  {% if done %}
+  <h3 style="margin-top:22px;">Últimos resueltos</h3>
+  {% for r in done %}
+  <div class="req">
+    <div>{{ r.employee }} · {{ r.amount|money }} · <span class="muted">{{ r.day.strftime('%d/%m') }} · {{ r.item }}</span></div>
+    <div class="muted">{{ labels[r.status] }} por {{ r.decided_by or '-' }}{% if r.comment %} · {{ r.comment }}{% endif %}</div>
+    {% if is_admin %}
+    <form method="post" style="margin-top:6px;" onsubmit="return confirm('¿Borrar este consumo? Si estaba aprobado, también se saca de la asistencia.');">
+      <input type="hidden" name="id" value="{{ r.id }}"><button class="sbtn2" name="action" value="delete">Borrar</button>
+    </form>
+    {% endif %}
+  </div>
+  {% endfor %}
+  {% endif %}
 </div></div></body></html>
 """
 
@@ -188,9 +209,20 @@ def register_consumption_routes(app, *, db, mobile_login_required, mobile_curren
         if not can_manage_attendance(me):
             abort(403)
         msg = err = None
+        if request.method == "POST" and (request.form.get("action") or "") == "delete" and me.role != "admin":
+            abort(403)  # solo el admin borra consumos
         if request.method == "POST":
             try:
                 r = db.session.get(ConsumptionRequest, int(request.form.get("id") or 0))
+                if (request.form.get("action") or "") == "delete":
+                    if r is None:
+                        raise ValueError("Ese consumo ya no existe.")
+                    removed = _remove_from_attendance(r) if r.status == "APPROVED" else False
+                    db.session.delete(r)
+                    db.session.commit()
+                    msg = f"Borrado: {r.employee} ${r.amount:,}".replace(",", ".") + (
+                        " (también de la asistencia)" if removed else "")
+                    return _render_admin(me, msg, None)
                 if r is None or r.status != "PENDING":
                     raise ValueError("Ese consumo ya fue resuelto.")
                 if r.user_id == me.id:
@@ -208,7 +240,25 @@ def register_consumption_routes(app, *, db, mobile_login_required, mobile_curren
             except Exception as ex:  # noqa: BLE001
                 db.session.rollback()
                 err = str(ex)
+        return _render_admin(me, msg, err)
+
+    def _render_admin(me, msg, err):
         rows = (ConsumptionRequest.query.filter_by(status="PENDING")
                 .order_by(ConsumptionRequest.day.asc(), ConsumptionRequest.id.asc()).all())
-        return render_template_string(M_CONS_ADMIN_HTML, mobile_css=MOBILE_BASE_CSS, rows=rows, me_id=me.id,
-                                      msg=msg, err=err)
+        done = (ConsumptionRequest.query.filter(ConsumptionRequest.status != "PENDING")
+                .order_by(ConsumptionRequest.decided_at.desc(), ConsumptionRequest.id.desc()).limit(15).all())
+        return render_template_string(M_CONS_ADMIN_HTML, mobile_css=MOBILE_BASE_CSS, rows=rows, done=done,
+                                      labels=LABELS, me_id=me.id, is_admin=me.role == "admin", msg=msg, err=err)
+
+    def _remove_from_attendance(r) -> bool:
+        """Saca de la asistencia el consumo que se creó al aprobar."""
+        att = Attendance.query.filter_by(day=r.day, employee=r.employee).first()
+        if att is None:
+            return False
+        c = (AttendanceConsumption.query
+             .filter_by(attendance_id=att.id, item=r.item, amount=r.amount)
+             .order_by(AttendanceConsumption.idx.desc()).first())
+        if c is None:
+            return False
+        db.session.delete(c)
+        return True
