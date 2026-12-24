@@ -163,6 +163,20 @@ class Vacation(db.Model):
     end_day = db.Column(db.Date, nullable=False)
 
 
+class PaidLeave(db.Model):
+    """Licencia paga por un rango de días (paternidad, casamiento, duelo...).
+
+    Cada día del rango queda en Attendance con la novedad 'Licencia paga' y el
+    motivo en notas; esta tabla guarda el rango para listarlo y borrarlo.
+    """
+    __tablename__ = "paid_leave"
+    id = db.Column(db.Integer, primary_key=True)
+    employee = db.Column(db.String(50), nullable=False)
+    start_day = db.Column(db.Date, nullable=False)
+    end_day = db.Column(db.Date, nullable=False)
+    reason = db.Column(db.String(120))
+
+
 class CalendarDay(db.Model):
     id = db.Column(db.Integer, primary_key=True)
     day = db.Column(db.Date, unique=True, nullable=False)

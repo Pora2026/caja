@@ -219,6 +219,7 @@ NOVELTY_ITEMS = [
     "Enfermedad",
     "Curso",
     "Examen",
+    "Licencia paga",
     "Vacaciones",
     "Delivery",
     "Otros",

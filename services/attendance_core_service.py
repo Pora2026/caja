@@ -1145,9 +1145,9 @@ class AttendanceCoreService:
             return {'total_worked_min': 0, 'payable_min': 0, 'tardy_min': 0, 'rp_unpaid_min': 0, 'sick_unpaid_min': 0, 'compensation_min': 0, 'warnings': ['Inasistencia'], 'group': g, 'exp': exp}
         if a.novelty == 'Delivery':
             return {'total_worked_min': 0, 'payable_min': 0, 'tardy_min': 0, 'rp_unpaid_min': 0, 'sick_unpaid_min': 0, 'compensation_min': 0, 'warnings': ['Delivery (pago aparte)'], 'group': g, 'exp': exp}
-        if a.novelty == 'Examen':
-            # Licencia por examen: se paga la jornada planificada completa.
-            return {'total_worked_min': 0, 'payable_min': jornada_min, 'tardy_min': 0, 'rp_unpaid_min': 0, 'sick_unpaid_min': 0, 'compensation_min': 0, 'warnings': ['Examen'], 'group': g, 'exp': exp}
+        if a.novelty in ('Examen', 'Licencia paga'):
+            # Examen o licencia paga (paternidad, casamiento...): se paga la jornada planificada.
+            return {'total_worked_min': 0, 'payable_min': jornada_min, 'tardy_min': 0, 'rp_unpaid_min': 0, 'sick_unpaid_min': 0, 'compensation_min': 0, 'warnings': [a.novelty], 'group': g, 'exp': exp}
         if use_morning and (a.morning_in or a.morning_out):
             mi = a.morning_in or exp.get('morning_in')
             mo = a.morning_out or exp.get('morning_out')

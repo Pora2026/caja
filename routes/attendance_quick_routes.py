@@ -19,6 +19,7 @@ from services.attendance_quick_service import (
     qr_token,
     qr_token_valid,
     QUICK_CHOICES,
+    SLOT_FIELDS,
     SLOT_LABELS,
     apply_quick_choice,
     can_mark,
@@ -314,7 +315,7 @@ FORTNIGHT_HTML = """
   <tr>
     <th>Empleado</th><th>Días trab.</th><th>Hs planificadas</th><th>Hs pagables</th>
     <th>Tardanzas</th><th>Desc. ½ día</th><th>Hs a pagar</th>
-    <th>RP</th><th>Enfermedad</th><th>Examen</th><th>Vacac.</th><th>Inasist.</th><th>Feriado x2</th>
+    <th>RP</th><th>Enfermedad</th><th>Examen</th><th>Licencia</th><th>Vacac.</th><th>Inasist.</th><th>Feriado x2</th>
     <th>$ x hs</th><th>Bruto</th><th>Consumos / adelantos</th><th>Neto</th><th>Sin confirmar</th>
   </tr>
   {% for r in rows %}
@@ -326,7 +327,7 @@ FORTNIGHT_HTML = """
     <td class="{{ 'bad' if r.tardies else '' }}">{{ r.tardies }}{% if r.tardy_min %} ({{ r.tardy_min }} min){% endif %}</td>
     <td class="{{ 'bad' if r.discounts else '' }}">{{ r.discount_txt }}</td>
     <td class="pay">{{ r.to_pay }}</td>
-    <td>{{ r.rp }}</td><td>{{ r.sick }}</td><td>{{ r.exam }}</td><td>{{ r.vacation }}</td>
+    <td>{{ r.rp }}</td><td>{{ r.sick }}</td><td>{{ r.exam }}</td><td>{{ r.leave }}</td><td>{{ r.vacation }}</td>
     <td class="{{ 'bad' if r.absences else '' }}">{{ r.absences }}</td>
     <td>{{ r.holiday_days }}</td>
     <td>{{ r.rate_txt }}</td>
@@ -412,6 +413,7 @@ M_FORTNIGHT_HTML = """
         <div class="dr">Tardanzas <span class="h">{{ r.tardies }}</span></div>
         <div class="dr">Descuento por tardanzas <span class="h">{{ r.discount_txt }}</span></div>
         <div class="dr">Vacaciones (días) <span class="h">{{ r.vacation }}</span></div>
+        <div class="dr">Licencia paga (días) <span class="h">{{ r.leave }}</span></div>
         <div class="dr">Inasistencias <span class="h">{{ r.absences }}</span></div>
         <div class="dr">Valor hora <span class="h">{{ r.rate_txt }}</span></div>
         <div class="dr">Bruto <span class="h">{{ r.gross|money }}</span></div>
@@ -743,7 +745,9 @@ def register_attendance_quick_routes(
     # ------------------------------------------------------------------
     # PC: horarios semanales, un horario por día
     # ------------------------------------------------------------------
-    def _write_schedule(user_id: int, d: date, data: dict):
+    def _write_schedule(user_id: int, d: date, data: dict, emp: str = ""):
+        att = _row(emp, d) if emp else None
+        old_exp = svc.expected_times_for_employee(emp, d, att) if att is not None else None
         row = svc.weekly_schedule_for_user_day(user_id, d)
         if row is None:
             row = WeeklySchedule(employee_id=int(user_id), day=d)
@@ -754,7 +758,23 @@ def register_attendance_quick_routes(
         row.layout = layout
         for field in ("morning_in", "morning_out", "afternoon_in", "afternoon_out"):
             setattr(row, field, (data.get(field) or None) if layout != "OFF" else None)
+        if att is not None:
+            db.session.flush()
+            _sync_planned_times(emp, d, att, old_exp)
         return row
+
+    def _sync_planned_times(emp: str, d: date, att, old_exp: dict):
+        """Al cambiar el horario de un día ya cargado, las horas que puso el
+        sistema (salida automática o 'Según horario') pasan al horario nuevo.
+        Las marcas reales (QR o PIN) y las horas cargadas a mano no se tocan."""
+        new_exp = svc.expected_times_for_employee(emp, d, att)
+        marked = {m.slot for m in _marks(emp, d)}
+        for field in SLOT_FIELDS:
+            if field in marked:
+                continue
+            cur = (getattr(att, field, None) or "").strip()
+            if cur and cur == ((old_exp or {}).get(field) or "").strip():
+                setattr(att, field, (new_exp.get(field) or None))
 
     def _schedule_minutes(data: dict) -> int:
         if (data.get("layout") or "").upper() == "OFF":
@@ -870,7 +890,7 @@ def register_attendance_quick_routes(
                         for d in days:
                             prev = svc.weekly_schedule_for_user_day(u.id, d - timedelta(days=7))
                             if prev is not None:
-                                _write_schedule(u.id, d, svc._schedule_dict(prev))
+                                _write_schedule(u.id, d, svc._schedule_dict(prev), u.username)
                                 copied += 1
                     db.session.commit()
                     return redirect(url_for("attendance_weekly_schedule", week=monday.isoformat(),
@@ -888,7 +908,7 @@ def register_attendance_quick_routes(
                             )
                         except ValueError as ex:
                             raise ValueError(f"{u.username} {DAY_NAMES[d.weekday()]} {d.strftime('%d/%m')}: {ex}")
-                        _write_schedule(u.id, d, data)
+                        _write_schedule(u.id, d, data, u.username)
                 db.session.commit()
                 return redirect(url_for("attendance_weekly_schedule", week=monday.isoformat(),
                                         msg="Horarios guardados."))
@@ -1036,6 +1056,10 @@ def register_attendance_quick_routes(
                     cell["status"] = f"{svc.fmt_minutes(minutes)} · Vacaciones"
                     cell["st_css"] = "st-nov"
                     cell["css"] = cell["css"] or "cell-vac"
+                elif future and (getattr(row, "novelty", None) or "") == "Licencia paga":
+                    cell["css"] = cell["css"] or "cell-vac"
+                    cell["status"] = row.notes or "Licencia paga"
+                    cell["st_css"] = "st-nov"
                 elif future:
                     cell["css"] = cell["css"] or "cell-future"
                     cell["status"] = "Próximo"
@@ -1058,9 +1082,10 @@ def register_attendance_quick_routes(
                         nov = "Vacaciones" if on_vac else (row.novelty or "").strip()
                         manual = bool(slots) and not marks and not nov
                         tardy = svc.day_tardy_minutes(row, expected) if not nov else 0
+                        nov_txt = (row.notes or nov) if nov == "Licencia paga" else nov
                         cell["status"] = (
                             svc.fmt_minutes(payable)
-                            + (f" · {nov}" if nov else "")
+                            + (f" · {nov_txt}" if nov else "")
                             + (f" · {tardy} min tarde" if tardy else "")
                             + (" · ✍ manual" if manual else "")
                         )
@@ -1330,7 +1355,7 @@ def register_attendance_quick_routes(
             discount_days = {x for x in tardy_discount_days(tardy_days) if start <= x <= end}
 
             planned = payable = tardy_min = 0
-            worked_days = rp = sick = exam = absences = holiday_days = pending = vacation = 0
+            worked_days = rp = sick = exam = leave = absences = holiday_days = pending = vacation = 0
             consumptions = 0
             tardies = 0
             for d in days:
@@ -1351,7 +1376,7 @@ def register_attendance_quick_routes(
                 nov = (row.novelty or "").strip()
                 if _is_vacation(emp, d, row):
                     vacation += 1
-                elif int(calc.get("total_worked_min") or 0) > 0 and nov not in ("Inasistencia", "Delivery", "Examen"):
+                elif int(calc.get("total_worked_min") or 0) > 0 and nov not in ("Inasistencia", "Delivery", "Examen", "Licencia paga"):
                     worked_days += 1
                 if nov == "Razones particulares":
                     rp += int(row.novelty_minutes or 0)
@@ -1359,6 +1384,8 @@ def register_attendance_quick_routes(
                     sick += int(row.novelty_minutes or 0)
                 elif nov == "Examen":
                     exam += 1
+                elif nov == "Licencia paga":
+                    leave += 1
                 elif nov == "Inasistencia":
                     absences += 1
                 if (svc.get_holiday_type(d) or "").upper() == "LABORABLE":
