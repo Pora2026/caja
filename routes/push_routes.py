@@ -20,7 +20,8 @@ M_MANIFEST = json.dumps({
     ],
 }, ensure_ascii=False)
 
-from services.push_service import get_keys, push_to_admins, save_subscription
+from services.push_service import get_keys, push_to_users, save_subscription
+from services.roles import can_manage_attendance
 
 SW_JS = """
 self.addEventListener('install', function () { self.skipWaiting(); });
@@ -67,7 +68,7 @@ def register_push_routes(app, *, mobile_login_required, mobile_current_user, req
     @app.route("/m/push/key")
     @mobile_login_required
     def m_push_key():
-        if mobile_current_user().role != "admin":
+        if not can_manage_attendance(mobile_current_user()):
             abort(403)
         return jsonify({"key": get_keys()[1]})
 
@@ -75,7 +76,7 @@ def register_push_routes(app, *, mobile_login_required, mobile_current_user, req
     @mobile_login_required
     def m_push_subscribe():
         u = mobile_current_user()
-        if u.role != "admin":
+        if not can_manage_attendance(u):
             abort(403)
         try:
             save_subscription(u.id, request.get_json(silent=True) or {})
@@ -86,7 +87,7 @@ def register_push_routes(app, *, mobile_login_required, mobile_current_user, req
     @app.route("/m/push/test", methods=["POST"])
     @mobile_login_required
     def m_push_test():
-        if mobile_current_user().role != "admin":
+        if not can_manage_attendance(mobile_current_user()):
             abort(403)
-        push_to_admins("Prueba de aviso", "Los avisos de PORA funcionan en este celular.", "/m/menu")
+        push_to_users([mobile_current_user().id], "Prueba de aviso", "Los avisos de PORA funcionan en este celular.", "/m/menu")
         return jsonify({"ok": True})

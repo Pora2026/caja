@@ -122,9 +122,20 @@ def register_mobile_routes(
         pending = 0
         if u.role == "admin":
             pending = AdvanceRequest.query.filter_by(status="PENDING").count()
-        from services.roles import role_label
+        from flask import current_app
 
-        return render_template_string(M_MENU_HTML, u=u, pending=pending, role_txt=role_label(u))
+        from services.roles import can_manage_attendance, role_label
+
+        is_manager = can_manage_attendance(u)
+        cons_pending = 0
+        counter = current_app.config.get("CONSUMPTION_PENDING_COUNT")
+        if is_manager and counter is not None:
+            try:
+                cons_pending = counter()
+            except Exception:  # noqa: BLE001
+                cons_pending = 0
+        return render_template_string(M_MENU_HTML, u=u, pending=pending, role_txt=role_label(u),
+                                      is_manager=is_manager, cons_pending=cons_pending)
 
     @app.route("/m/logout", methods=["POST"])
     def m_logout():

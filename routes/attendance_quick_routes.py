@@ -77,7 +77,7 @@ WEEK_HTML = """
 <div class="top">
   <div>
     <h2 style="margin:0;">Asistencia · Semana del {{ monday_txt }}</h2>
-    <a class="back" href="{{ url_for('asistencia') }}">&larr; Volver a asistencia</a><div class="muted"><a href="{{ url_for('asistencia') }}">Vista por día</a> · <a href="{{ url_for('attendance_weekly_schedule', week=monday) }}">Horarios semanales</a></div>
+    <a class="back" href="{{ url_for('asistencia') }}">&larr; Volver a asistencia</a><div class="muted"><a href="{{ url_for('asistencia') }}">Vista por día</a>{% if can_manage %} · <a href="{{ url_for('attendance_weekly_schedule', week=monday) }}">Horarios semanales</a>{% endif %}</div>
   </div>
 </div>
 
@@ -688,7 +688,12 @@ def register_attendance_quick_routes(
         row = _row(emp, d)
         expected = svc.expected_times_for_employee(emp, d, row)
         layout = svc.turn_layout(expected)
-        has_payload = svc.attendance_has_stored_payload(row)
+        # Un día con solo consumos o notas (consumo aprobado desde el celular,
+        # cambio de horario) sigue sin confirmar: falta saber si trabajó.
+        has_payload = svc.attendance_has_stored_payload(row) and bool(
+            any((getattr(row, f, None) or "").strip() for f in SLOT_FIELDS)
+            or (getattr(row, "novelty", None) or "").strip()
+        )
         return row, expected, layout, has_payload
 
     def _needs_reason(slot, expected, now) -> bool:
@@ -1018,7 +1023,6 @@ def register_attendance_quick_routes(
     # ------------------------------------------------------------------
     @app.route("/asistencia/semana", methods=["GET", "POST"])
     @login_required
-    @manager_required
     def attendance_week():
         _ensure_table()
         today = local_today()
@@ -1403,6 +1407,11 @@ def register_attendance_quick_routes(
                 slots = planned_slots(expected, layout)
                 if slots:
                     planned += svc.planned_minutes_from_expected(expected)
+                if row is not None and row.id and AttendanceConsumption is not None:
+                    consumptions += sum(
+                        int(c.amount or 0)
+                        for c in AttendanceConsumption.query.filter_by(attendance_id=row.id).all()
+                    )
                 if not has_payload:
                     if slots and _is_vacation(emp, d, row):
                         # Vacaciones cargadas en Configuración: se paga la jornada planificada.
@@ -1434,11 +1443,6 @@ def register_attendance_quick_routes(
                 if t:
                     tardies += 1
                     tardy_min += t
-                if AttendanceConsumption is not None:
-                    consumptions += sum(
-                        int(c.amount or 0)
-                        for c in AttendanceConsumption.query.filter_by(attendance_id=row.id).all()
-                    )
             discount = len(discount_days) * HALF_DAY_DISCOUNT_MIN
             to_pay_min = max(0, payable - discount)
             rate = _rate(base, profiles.get(u.id), _years_at(profiles.get(u.id), hires.get(u.id), end))

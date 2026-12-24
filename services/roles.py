@@ -58,6 +58,39 @@ def manager_required(fn):
     return wrapper
 
 
+def manager_ids() -> list[int]:
+    """Ids de admins y supervisores activos (para avisos)."""
+    from models.attendance import PayProfile
+    from models.user import User
+
+    ids = [u.id for u in User.query.filter_by(role="admin", is_active=1).all()]
+    try:
+        sup = (
+            db.session.query(User.id)
+            .join(PayProfile, PayProfile.user_id == User.id)
+            .filter(User.role == "user", User.is_active == 1, PayProfile.is_supervisor.is_(True))
+            .all()
+        )
+        ids += [r[0] for r in sup]
+    except Exception:  # noqa: BLE001
+        db.session.rollback()
+    return ids
+
+
+def register_role_context(app) -> None:
+    """Pone can_manage (admin o supervisor) en todas las plantillas de la PC."""
+    from models.user import User
+
+    @app.context_processor
+    def _inject_can_manage():
+        try:
+            uid = session.get("user_id")
+            user = db.session.get(User, uid) if uid else None
+        except Exception:  # noqa: BLE001
+            user = None
+        return {"can_manage": can_manage_attendance(user)}
+
+
 def admin_only(fn):
     from models.user import User
 

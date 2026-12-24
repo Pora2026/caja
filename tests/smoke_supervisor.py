@@ -39,12 +39,18 @@ def pc(uid):
 
 
 s, e = pc(sup_id), pc(emp_id)
-for url in ("/asistencia", "/asistencia/semana", "/asistencia/horarios", "/asistencia/config",
-            f"/asistencia/detalle?d={today}&employee={emp_name}"):
+for url, emp_ok in (("/asistencia", True), ("/asistencia/semana", True), ("/asistencia/horarios", False),
+                    ("/asistencia/config", False), (f"/asistencia/detalle?d={today}&employee={emp_name}", True)):
     rs, re_ = s.get(url), e.get(url)
     print(url, "supervisor", rs.status_code, "colaborador", re_.status_code, re_.headers.get("Location", ""))
     assert rs.status_code == 200, url
-    assert re_.status_code in (302, 403) and "asistencia/semana" not in (re_.headers.get("Location") or ""), url
+    assert (re_.status_code == 200) == emp_ok, url
+det = e.get(f"/asistencia/detalle?d={today}&employee={emp_name}").get_data(as_text=True)
+assert "Cambiar el horario de este" not in det
+assert "Horarios semanales" not in e.get("/asistencia").get_data(as_text=True)
+assert "Cambiar el horario de este" in s.get(f"/asistencia/detalle?d={today}&employee={emp_name}").get_data(as_text=True)
+assert e.post("/asistencia/horario-dia", data={"d": today, "employee": emp_name, "i1": "09:00", "o1": "18:00",
+                                               "reason": "x"}).status_code in (302, 403)
 assert "supervisor" in s.get("/").get_data(as_text=True)
 
 # Horario de un dia desde el Detalle
@@ -71,6 +77,32 @@ assert "Editar mis datos" not in other and "Quincena en curso" not in other
 assert ms.post(f"/m/rrhh/{emp_id}", data={"phone": "x"}).status_code == 403
 assert "Ver todos los colaboradores" in ms.get("/m/rrhh").get_data(as_text=True)
 assert "supervisor" in ms.get("/m/menu").get_data(as_text=True)
+
+# Consumos desde el celular
+assert "Cargar consumo" in me.get("/m/menu").get_data(as_text=True)
+r = me.post("/m/consumos", data={"item_pick": "Almuerzo", "item_other": "", "amount": "2500", "day": today})
+assert "Enviado" in r.get_data(as_text=True)
+assert me.get("/m/consumos/aprobar").status_code == 403
+assert "1 pendientes" in ms.get("/m/menu").get_data(as_text=True)
+with app.app_context():
+    from models.attendance import ConsumptionRequest
+    rid = ConsumptionRequest.query.first().id
+r = ms.post("/m/consumos/aprobar", data={"id": rid, "action": "approve"})
+assert "Aprobado" in r.get_data(as_text=True), r.get_data(as_text=True)[-600:]
+assert "aprobado" in me.get("/m/consumos").get_data(as_text=True)
+with app.app_context():
+    a = A.Attendance.query.filter_by(employee=emp_name, day=local_today()).first()
+    cons = A.AttendanceConsumption.query.filter_by(attendance_id=a.id).all()
+    print("consumos del dia:", [(c.item, c.amount) for c in cons])
+    assert any(c.amount == 2500 for c in cons)
+q = s.get("/asistencia/quincena").get_data(as_text=True)
+# El supervisor ve solo su quincena, sin valor hora de los demas
+assert "Guardar valores" not in q
+# Propio consumo del supervisor: no se lo aprueba solo
+ms.post("/m/consumos", data={"item_pick": "Bebida", "amount": "900", "day": today})
+with app.app_context():
+    rid2 = ConsumptionRequest.query.filter_by(user_id=sup_id).first().id
+assert "propios" in ms.post("/m/consumos/aprobar", data={"id": rid2, "action": "approve"}).get_data(as_text=True)
 
 # App del celular
 m = app.test_client().get("/m/manifest.webmanifest")

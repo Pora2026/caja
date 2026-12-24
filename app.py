@@ -51,6 +51,8 @@ from routes.attendance_io_routes import register_attendance_io_routes
 from routes.attendance_quick_routes import register_attendance_quick_routes
 from routes.rrhh_mobile_routes import register_rrhh_routes
 from routes.push_routes import register_push_routes
+from routes.consumption_mobile_routes import register_consumption_routes
+from services.roles import register_role_context
 from routes.caja_routes import register_caja_routes
 from routes.wholesale_routes import register_wholesale_routes
 from extensions import db
@@ -785,12 +787,20 @@ M_MENU_HTML = """
           <a class="btn2" href="{{ url_for('m_my_hours') }}">Mis horas de la semana</a>
           <a class="btn2" href="{{ url_for('m_my_fortnight') }}">Mi quincena</a>
         {% endif %}
+        {% if u.role == 'user' %}
+          <a class="btn2" href="{{ url_for('m_consumptions') }}">Cargar consumo</a>
+        {% endif %}
         <a class="btn" href="{{ url_for('m_adv_new') }}">$ Solicitar adelanto</a>
         <a class="btn2" href="{{ url_for(\'m_adv_history\') }}">[Historial] Historial de adelantos</a>
         <a class="btn2" href="{{ url_for('m_rrhh') }}">RRHH{% if u.role == 'user' %} / Mis datos{% endif %}</a>
 
+        {% if is_manager %}
+          <a class="btn2" href="{{ url_for('m_consumptions_admin') }}">Aprobar consumos{% if cons_pending %} ({{ cons_pending }} pendientes){% endif %}</a>
+        {% endif %}
         {% if u.role == 'admin' %}
           <a class="btn2" href="{{ url_for('m_adv_admin') }}">[Admin] Aprobar / Rechazar adelantos{% if pending %} ({{ pending }} pendientes){% endif %}</a>
+        {% endif %}
+        {% if is_manager %}
           <button class="btn2" type="button" id="push-btn" style="display:none;">Activar avisos en este celular</button>
           <button class="btn2" type="button" id="push-test" style="display:none;">Enviar aviso de prueba</button>
           <div class="muted" id="push-msg"></div>
@@ -1135,6 +1145,23 @@ register_rrhh_routes(
     AttendanceConsumption=AttendanceConsumption,
     MOBILE_BASE_CSS=MOBILE_BASE_CSS,
 )
+
+register_consumption_routes(
+    app,
+    db=db,
+    mobile_login_required=mobile_login_required,
+    mobile_current_user=mobile_current_user,
+    render_template_string=render_template_string,
+    request=request,
+    redirect=redirect,
+    url_for=url_for,
+    attendance_service=attendance_service,
+    Attendance=Attendance,
+    AttendanceConsumption=AttendanceConsumption,
+    MOBILE_BASE_CSS=MOBILE_BASE_CSS,
+    max_consumos=MAX_CONSUMOS,
+)
+register_role_context(app)
 
 register_attendance_quick_routes(
     app,

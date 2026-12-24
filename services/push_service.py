@@ -101,10 +101,26 @@ def _send_all(app, subs, private_key, payload) -> None:
 
 
 def push_to_admins(title: str, body: str, url: str) -> None:
-    """Manda el aviso a los celulares suscriptos. Nunca lanza errores."""
+    """Aviso a los celulares de los administradores (adelantos)."""
+    from models.user import User
+
+    try:
+        ids = [u.id for u in User.query.filter_by(role="admin").all()]
+    except Exception:  # noqa: BLE001
+        db.session.rollback()
+        return
+    push_to_users(ids, title, body, url)
+
+
+def push_to_users(user_ids, title: str, body: str, url: str) -> None:
+    """Manda el aviso a los celulares suscriptos de esos usuarios. Nunca lanza errores."""
     try:
         ensure_tables()
-        subs = [(s.id, s.endpoint, s.p256dh, s.auth) for s in PushSubscription.query.all()]
+        ids = list(user_ids or [])
+        if not ids:
+            return
+        subs = [(s.id, s.endpoint, s.p256dh, s.auth)
+                for s in PushSubscription.query.filter(PushSubscription.user_id.in_(ids)).all()]
         if not subs:
             return
         private_key, _public = get_keys()

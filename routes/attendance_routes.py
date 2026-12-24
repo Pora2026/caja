@@ -445,7 +445,7 @@ ASISTENCIA_HTML = """
     <h2 style="margin:0;">Asistencia</h2>
     <div class="muted"><a href="{{ url_for('home') }}"><- Volver al menu</a></div>
   </div>
-  {% if monday_reminder %}
+  {% if monday_reminder and can_manage %}
   <div class="box" id="weekly-reminder" style="margin:12px 0;border-color:#e6b45b;background:#fff4d6;">
     <b>{{ 'Validar horarios semanales' if weekly_loaded else 'Cargar horarios semanales' }}</b>
     <a class="btn" href="{{ url_for('attendance_weekly_schedule', week=current_week) }}" style="margin-left:12px;">{{ 'Validar horarios' if weekly_loaded else 'Cargar horarios' }}</a>
@@ -456,6 +456,7 @@ ASISTENCIA_HTML = """
     <a class="btn" href="{{ url_for('attendance_week', week=d) }}"><b>Carga semanal</b></a>
     <a class="btn" href="{{ url_for('attendance_fortnight') }}">Quincena</a>
     <a class="btn" href="{{ url_for('attendance_qr_screen') }}">Pantalla QR</a>
+    {% if can_manage %}
     <a class="btn" href="{{ url_for('attendance_weekly_schedule', week=d) }}">Horarios semanales</a>
     <a class="btn" href="{{ url_for('att_config') }}">Configuracion</a>
     <details class="toolbox">
@@ -467,6 +468,7 @@ ASISTENCIA_HTML = """
         <a class="btn" href="{{ url_for('import_asistencia_json') }}">Importar JSON</a>
       </div>
     </details>
+    {% endif %}
   </div>
 </div>
 
@@ -732,6 +734,7 @@ ATTENDANCE_DETAIL_HTML = """
 
   {% if msg %}<div class="box" style="margin-top:12px;border-color:#7ad2a4;background:#dff5e6;"><b>{{msg}}</b></div>{% endif %}
 
+  {% if can_manage %}
   <details class="box" style="margin-top:12px;border-color:#5a2ca0;" {% if err %}open{% endif %}>
     <summary style="cursor:pointer;font-size:16px;"><b>✏️ Cambiar el horario de este día</b></summary>
     <div class="muted" style="margin:6px 0 10px;">Solo cambia el {{d}} de {{employee}}. Para toda la semana, usá
@@ -773,6 +776,7 @@ ATTENDANCE_DETAIL_HTML = """
     })();
     </script>
   </details>
+  {% endif %}
 
   <form method="post" style="margin-top:14px;">
     <input type="hidden" name="d" value="{{d}}">
@@ -1211,7 +1215,6 @@ def register_attendance_routes(
 
     @app.route('/asistencia', methods=['GET', 'POST'])
     @login_required
-    @manager_required
     def asistencia():
         day_obj, d = parse_day_param(request.args.get('d') or request.form.get('d'))
         active_employees = attendance_service.active_employee_names()
@@ -1791,7 +1794,6 @@ def register_attendance_routes(
 
     @app.route('/asistencia/detalle', methods=['GET', 'POST'])
     @login_required
-    @manager_required
     def attendance_detail():
         day_obj, d = parse_day_param(request.args.get('d') or request.form.get('d'))
         emp_name = (request.args.get('employee') or request.form.get('employee') or '').strip()

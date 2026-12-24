@@ -59,6 +59,7 @@ class ModelExtractionTests(unittest.TestCase):
             "rotation_config",
             "vacation",
             "paid_leave",
+            "consumption_request",
             "calendar_day",
             "advance_request",
             "weekly_schedule",
