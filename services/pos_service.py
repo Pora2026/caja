@@ -16,7 +16,7 @@ CHANNEL_PAYMENTS = {"LOCAL": ("EFECTIVO", "MP", "BNA"), "MAYORISTA": ("EFECTIVO"
                     "PEDIDOSYA": ("PEDIDOSYA",), "RAPPI": ("RAPPI",)}
 STOCK_UNITS = {"KG": "kg", "UNIT": "unidades", "DOCENA": "docenas"}
 PUBLIC_KEY = "pos_public"  # PaySetting: "1" = Ventas y Stock visibles para todos
-SEED_FILE = os.path.join(os.path.dirname(os.path.dirname(__file__)), "data", "pos_productos.json")
+SEED_FILE = os.path.join(os.path.dirname(os.path.dirname(__file__)), "seed", "pos_productos.json")
 _ready = {"ok": False}
 
 

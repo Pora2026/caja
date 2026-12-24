@@ -1,0 +1,810 @@
+[
+ {
+  "code": 101,
+  "name": "Café/ Té/ Mate cote cocido",
+  "category": "Cafetería",
+  "unit": "UNIT",
+  "cost": 1400,
+  "price": 2400,
+  "price_apps": 3100,
+  "quick": true
+ },
+ {
+  "code": 102,
+  "name": "Cortado/Café con leche/ Té con leche/ Mate cocido con leche",
+  "category": "Cafetería",
+  "unit": "UNIT",
+  "cost": 1700,
+  "price": 2700,
+  "price_apps": 3500,
+  "quick": true
+ },
+ {
+  "code": 103,
+  "name": "Latte Machiatto/ Lágrima",
+  "category": "Cafetería",
+  "unit": "UNIT",
+  "cost": 2200,
+  "price": 3200,
+  "price_apps": 3900,
+  "quick": true
+ },
+ {
+  "code": 201,
+  "name": "Cepita (naranja) - 300 ml",
+  "category": "Bebidas",
+  "unit": "UNIT",
+  "cost": 1300,
+  "price": 2100,
+  "price_apps": null,
+  "quick": false
+ },
+ {
+  "code": 202,
+  "name": "Lata Sprite - 310 ml",
+  "category": "Bebidas",
+  "unit": "UNIT",
+  "cost": 1400,
+  "price": 2400,
+  "price_apps": null,
+  "quick": false
+ },
+ {
+  "code": 203,
+  "name": "Lata Fanta - 310 ml",
+  "category": "Bebidas",
+  "unit": "UNIT",
+  "cost": 1400,
+  "price": 2400,
+  "price_apps": null,
+  "quick": false
+ },
+ {
+  "code": 204,
+  "name": "Lata Coca-Cola - 310 ml",
+  "category": "Bebidas",
+  "unit": "UNIT",
+  "cost": 1400,
+  "price": 2400,
+  "price_apps": null,
+  "quick": false
+ },
+ {
+  "code": 205,
+  "name": "Agua Benedictino/ Bonaqua sin gas- 500ml",
+  "category": "Bebidas",
+  "unit": "UNIT",
+  "cost": 1500,
+  "price": 2500,
+  "price_apps": null,
+  "quick": false
+ },
+ {
+  "code": 206,
+  "name": "Agua Benedictino/Bonaqua con gas- 500ml",
+  "category": "Bebidas",
+  "unit": "UNIT",
+  "cost": 1500,
+  "price": 2500,
+  "price_apps": null,
+  "quick": false
+ },
+ {
+  "code": 207,
+  "name": "Aquarius (manzana) - 500 ml",
+  "category": "Bebidas",
+  "unit": "UNIT",
+  "cost": 1600,
+  "price": 2800,
+  "price_apps": null,
+  "quick": false
+ },
+ {
+  "code": 208,
+  "name": "Aquarius (pera) - 500 ml",
+  "category": "Bebidas",
+  "unit": "UNIT",
+  "cost": 1600,
+  "price": 2800,
+  "price_apps": null,
+  "quick": false
+ },
+ {
+  "code": 209,
+  "name": "Aquarius (pomelo) - 500 ml",
+  "category": "Bebidas",
+  "unit": "UNIT",
+  "cost": 1600,
+  "price": 2800,
+  "price_apps": null,
+  "quick": false
+ },
+ {
+  "code": 210,
+  "name": "Aquarius (naranja) - 500 ml",
+  "category": "Bebidas",
+  "unit": "UNIT",
+  "cost": 1600,
+  "price": 2800,
+  "price_apps": null,
+  "quick": false
+ },
+ {
+  "code": 211,
+  "name": "Schweppes Zero - 500 ml",
+  "category": "Bebidas",
+  "unit": "UNIT",
+  "cost": 1600,
+  "price": 2800,
+  "price_apps": null,
+  "quick": false
+ },
+ {
+  "code": 212,
+  "name": "Coca-Cola - 500 ml",
+  "category": "Bebidas",
+  "unit": "UNIT",
+  "cost": 1600,
+  "price": 2800,
+  "price_apps": null,
+  "quick": false
+ },
+ {
+  "code": 213,
+  "name": "Coca-Cola Zero - 500 ml",
+  "category": "Bebidas",
+  "unit": "UNIT",
+  "cost": 1600,
+  "price": 2800,
+  "price_apps": null,
+  "quick": false
+ },
+ {
+  "code": 214,
+  "name": "Sprite - 500 ml",
+  "category": "Bebidas",
+  "unit": "UNIT",
+  "cost": 1600,
+  "price": 2800,
+  "price_apps": null,
+  "quick": false
+ },
+ {
+  "code": 215,
+  "name": "Fanta - 500 ml",
+  "category": "Bebidas",
+  "unit": "UNIT",
+  "cost": 1600,
+  "price": 2800,
+  "price_apps": null,
+  "quick": false
+ },
+ {
+  "code": 216,
+  "name": "Aquarius (manzana) - 1,5lt.",
+  "category": "Bebidas",
+  "unit": "UNIT",
+  "cost": 3300,
+  "price": 4300,
+  "price_apps": null,
+  "quick": false
+ },
+ {
+  "code": 217,
+  "name": "Aquarius (pera) - 1,5lt.",
+  "category": "Bebidas",
+  "unit": "UNIT",
+  "cost": 3300,
+  "price": 4300,
+  "price_apps": null,
+  "quick": false
+ },
+ {
+  "code": 218,
+  "name": "Aquarius (pomelo) - 1,5lt.",
+  "category": "Bebidas",
+  "unit": "UNIT",
+  "cost": 3300,
+  "price": 4300,
+  "price_apps": null,
+  "quick": false
+ },
+ {
+  "code": 219,
+  "name": "Aquarius (naranja) - 1,5lt.",
+  "category": "Bebidas",
+  "unit": "UNIT",
+  "cost": 3300,
+  "price": 4300,
+  "price_apps": null,
+  "quick": false
+ },
+ {
+  "code": 220,
+  "name": "Fanta Zero - 1,5lt.",
+  "category": "Bebidas",
+  "unit": "UNIT",
+  "cost": 3500,
+  "price": 4500,
+  "price_apps": null,
+  "quick": false
+ },
+ {
+  "code": 221,
+  "name": "Coca-Cola - 1,5lt.",
+  "category": "Bebidas",
+  "unit": "UNIT",
+  "cost": 3500,
+  "price": 4500,
+  "price_apps": null,
+  "quick": false
+ },
+ {
+  "code": 222,
+  "name": "Coca-Cola Zero - 1,5lt.",
+  "category": "Bebidas",
+  "unit": "UNIT",
+  "cost": 3500,
+  "price": 4500,
+  "price_apps": null,
+  "quick": false
+ },
+ {
+  "code": 223,
+  "name": "Aquarius (manzana) - 2,25lt.",
+  "category": "Bebidas",
+  "unit": "UNIT",
+  "cost": 4300,
+  "price": 5800,
+  "price_apps": null,
+  "quick": false
+ },
+ {
+  "code": 224,
+  "name": "Aquarius (pera) - 2,25lt.",
+  "category": "Bebidas",
+  "unit": "UNIT",
+  "cost": 4300,
+  "price": 5800,
+  "price_apps": null,
+  "quick": false
+ },
+ {
+  "code": 225,
+  "name": "Aquarius (pomelo) - 2,25lt.",
+  "category": "Bebidas",
+  "unit": "UNIT",
+  "cost": 4300,
+  "price": 5800,
+  "price_apps": null,
+  "quick": false
+ },
+ {
+  "code": 226,
+  "name": "Aquarius (naranja) - 2,25lt.",
+  "category": "Bebidas",
+  "unit": "UNIT",
+  "cost": 4300,
+  "price": 5800,
+  "price_apps": null,
+  "quick": false
+ },
+ {
+  "code": 301,
+  "name": "Chipá clásico",
+  "category": "Chipá horneado",
+  "unit": "KG",
+  "cost": 9900,
+  "price": 27000,
+  "price_apps": 34000,
+  "quick": true
+ },
+ {
+  "code": 302,
+  "name": "Chipá surtido",
+  "category": "Chipá horneado",
+  "unit": "KG",
+  "cost": 10100,
+  "price": 28000,
+  "price_apps": 35000,
+  "quick": true
+ },
+ {
+  "code": 303,
+  "name": "Chipá saborizado",
+  "category": "Chipá horneado",
+  "unit": "KG",
+  "cost": 10500,
+  "price": 29000,
+  "price_apps": 36000,
+  "quick": true
+ },
+ {
+  "code": 401,
+  "name": "Chipá congelado Clásicos 1kg.",
+  "category": "Chipá congelado",
+  "unit": "UNIT",
+  "cost": 9900,
+  "price": 20000,
+  "price_apps": 24700,
+  "quick": false,
+  "price_wholesale": 17000
+ },
+ {
+  "code": 402,
+  "name": "Chipá congelado Clásicos 1/2kg.",
+  "category": "Chipá congelado",
+  "unit": "UNIT",
+  "cost": 5000,
+  "price": 10100,
+  "price_apps": 13000,
+  "quick": false,
+  "price_wholesale": 8600
+ },
+ {
+  "code": 403,
+  "name": "Chipá congelado Surtidos SIN ROQUE 1kg.",
+  "category": "Chipá congelado",
+  "unit": "UNIT",
+  "cost": 10000,
+  "price": 21000,
+  "price_apps": 25900,
+  "quick": false,
+  "price_wholesale": 17850
+ },
+ {
+  "code": 404,
+  "name": "Chipá congelado Surtidos SIN ROQUE 1/2kg.",
+  "category": "Chipá congelado",
+  "unit": "UNIT",
+  "cost": 5100,
+  "price": 10600,
+  "price_apps": 13700,
+  "quick": false,
+  "price_wholesale": 8925
+ },
+ {
+  "code": 405,
+  "name": "Chipá congelado Surtidos CON ROQUE 1kg.",
+  "category": "Chipá congelado",
+  "unit": "UNIT",
+  "cost": 10100,
+  "price": 22000,
+  "price_apps": 26600,
+  "quick": false,
+  "price_wholesale": 18700
+ },
+ {
+  "code": 406,
+  "name": "Chipá congelado Surtidos CON ROQUE 1/2kg.",
+  "category": "Chipá congelado",
+  "unit": "UNIT",
+  "cost": 5200,
+  "price": 11100,
+  "price_apps": 13850,
+  "quick": false,
+  "price_wholesale": 9400
+ },
+ {
+  "code": 407,
+  "name": "Chipá congelado Salame 1kg.",
+  "category": "Chipá congelado",
+  "unit": "UNIT",
+  "cost": 10500,
+  "price": 23000,
+  "price_apps": 27200,
+  "quick": false,
+  "price_wholesale": 19550
+ },
+ {
+  "code": 408,
+  "name": "Chipá congelado Salame 1/2kg.",
+  "category": "Chipá congelado",
+  "unit": "UNIT",
+  "cost": 5300,
+  "price": 11600,
+  "price_apps": 14400,
+  "quick": false,
+  "price_wholesale": 9800
+ },
+ {
+  "code": 409,
+  "name": "Chipá congelado Roquefort 1kg.",
+  "category": "Chipá congelado",
+  "unit": "UNIT",
+  "cost": 10500,
+  "price": 23000,
+  "price_apps": 27200,
+  "quick": false,
+  "price_wholesale": 19550
+ },
+ {
+  "code": 410,
+  "name": "Chipá congelado Roquefort 1/2kg",
+  "category": "Chipá congelado",
+  "unit": "UNIT",
+  "cost": 5300,
+  "price": 11600,
+  "price_apps": 14400,
+  "quick": false,
+  "price_wholesale": 9800
+ },
+ {
+  "code": 411,
+  "name": "Chipá congelado Orégano 1kg.",
+  "category": "Chipá congelado",
+  "unit": "UNIT",
+  "cost": 10500,
+  "price": 23000,
+  "price_apps": 27200,
+  "quick": false,
+  "price_wholesale": 19550
+ },
+ {
+  "code": 412,
+  "name": "Chipá congelado Orégano 1/2kg.",
+  "category": "Chipá congelado",
+  "unit": "UNIT",
+  "cost": 5300,
+  "price": 11600,
+  "price_apps": 14400,
+  "quick": false,
+  "price_wholesale": 9800
+ },
+ {
+  "code": 501,
+  "name": "Cookie clásica",
+  "category": "Cookies",
+  "unit": "UNIT",
+  "cost": 3300,
+  "price": 4600,
+  "price_apps": 5400,
+  "quick": false
+ },
+ {
+  "code": 502,
+  "name": "Cookie doble choco",
+  "category": "Cookies",
+  "unit": "UNIT",
+  "cost": 3300,
+  "price": 4600,
+  "price_apps": 5400,
+  "quick": false
+ },
+ {
+  "code": 503,
+  "name": "Cookie red velvet",
+  "category": "Cookies",
+  "unit": "UNIT",
+  "cost": 3300,
+  "price": 4600,
+  "price_apps": 5400,
+  "quick": false
+ },
+ {
+  "code": 504,
+  "name": "Cookie nutella",
+  "category": "Cookies",
+  "unit": "UNIT",
+  "cost": 4200,
+  "price": 5600,
+  "price_apps": 6700,
+  "quick": false
+ },
+ {
+  "code": 505,
+  "name": "Cookie chocolina",
+  "category": "Cookies",
+  "unit": "UNIT",
+  "cost": 4200,
+  "price": 5600,
+  "price_apps": 6700,
+  "quick": false
+ },
+ {
+  "code": 506,
+  "name": "Cookie oreo rellena",
+  "category": "Cookies",
+  "unit": "UNIT",
+  "cost": 4200,
+  "price": 5600,
+  "price_apps": 6700,
+  "quick": false
+ },
+ {
+  "code": 507,
+  "name": "Cookie chocoblock",
+  "category": "Cookies",
+  "unit": "UNIT",
+  "cost": 4200,
+  "price": 5600,
+  "price_apps": 6700,
+  "quick": false
+ },
+ {
+  "code": 508,
+  "name": "Cookie limón",
+  "category": "Cookies",
+  "unit": "UNIT",
+  "cost": 4200,
+  "price": 5600,
+  "price_apps": 6700,
+  "quick": false
+ },
+ {
+  "code": 509,
+  "name": "Cookie chocococo",
+  "category": "Cookies",
+  "unit": "UNIT",
+  "cost": 4200,
+  "price": 5600,
+  "price_apps": 6700,
+  "quick": false
+ },
+ {
+  "code": 510,
+  "name": "Cookie pistacho",
+  "category": "Cookies",
+  "unit": "UNIT",
+  "cost": 4200,
+  "price": 5600,
+  "price_apps": 6700,
+  "quick": false
+ },
+ {
+  "code": 551,
+  "name": "Cookie sin TACC oreo",
+  "category": "Cookies sin TACC",
+  "unit": "UNIT",
+  "cost": 3800,
+  "price": 5000,
+  "price_apps": 6500,
+  "quick": false
+ },
+ {
+  "code": 552,
+  "name": "Cookie sin TACC red velvet",
+  "category": "Cookies sin TACC",
+  "unit": "UNIT",
+  "cost": 3800,
+  "price": 5000,
+  "price_apps": 6500,
+  "quick": false
+ },
+ {
+  "code": 553,
+  "name": "Cookie sin TACC citrus lemon",
+  "category": "Cookies sin TACC",
+  "unit": "UNIT",
+  "cost": 3800,
+  "price": 5000,
+  "price_apps": 6500,
+  "quick": false
+ },
+ {
+  "code": 554,
+  "name": "Cookie sin TACC choco block",
+  "category": "Cookies sin TACC",
+  "unit": "UNIT",
+  "cost": 3800,
+  "price": 5000,
+  "price_apps": 6500,
+  "quick": false
+ },
+ {
+  "code": 601,
+  "name": "Sandwiches de miga de Jamón y queso",
+  "category": "Sánguches",
+  "unit": "UNIT",
+  "cost": 2200,
+  "price": 3200,
+  "price_apps": 4000,
+  "quick": false
+ },
+ {
+  "code": 602,
+  "name": "Sandwiches de miga de Salame y queso",
+  "category": "Sánguches",
+  "unit": "UNIT",
+  "cost": 2200,
+  "price": 3200,
+  "price_apps": 4000,
+  "quick": false
+ },
+ {
+  "code": 603,
+  "name": "Sandwiches de miga de Jamón y queso de salvado",
+  "category": "Sánguches",
+  "unit": "UNIT",
+  "cost": 2300,
+  "price": 3200,
+  "price_apps": 4000,
+  "quick": false
+ },
+ {
+  "code": 604,
+  "name": "Pebetes",
+  "category": "Sánguches",
+  "unit": "UNIT",
+  "cost": 1400,
+  "price": 2800,
+  "price_apps": 3500,
+  "quick": false
+ },
+ {
+  "code": 701,
+  "name": "Tortitas pack x 4",
+  "category": "Sin TACC",
+  "unit": "UNIT",
+  "cost": 1640,
+  "price": 3200,
+  "price_apps": 4000,
+  "quick": false
+ },
+ {
+  "code": 702,
+  "name": "Medialunas x 2",
+  "category": "Sin TACC",
+  "unit": "UNIT",
+  "cost": 1500,
+  "price": 3000,
+  "price_apps": 3800,
+  "quick": false
+ },
+ {
+  "code": 703,
+  "name": "Porción de budín",
+  "category": "Sin TACC",
+  "unit": "UNIT",
+  "cost": 1300,
+  "price": 2700,
+  "price_apps": 3500,
+  "quick": false
+ },
+ {
+  "code": 704,
+  "name": "Budines 300gr.",
+  "category": "Sin TACC",
+  "unit": "UNIT",
+  "cost": 2600,
+  "price": 5400,
+  "price_apps": 6700,
+  "quick": false
+ },
+ {
+  "code": 705,
+  "name": "Cookies pack x 6",
+  "category": "Sin TACC",
+  "unit": "UNIT",
+  "cost": 1600,
+  "price": 3000,
+  "price_apps": 3800,
+  "quick": false
+ },
+ {
+  "code": 706,
+  "name": "Grisines pack x 12",
+  "category": "Sin TACC",
+  "unit": "UNIT",
+  "cost": 2000,
+  "price": 4500,
+  "price_apps": 5000,
+  "quick": false
+ },
+ {
+  "code": 707,
+  "name": "Figazzas pack x 6",
+  "category": "Sin TACC",
+  "unit": "UNIT",
+  "cost": 5300,
+  "price": 9000,
+  "price_apps": 11400,
+  "quick": false
+ },
+ {
+  "code": 708,
+  "name": "Figazzas pack x 12",
+  "category": "Sin TACC",
+  "unit": "UNIT",
+  "cost": 10500,
+  "price": 18000,
+  "price_apps": 22400,
+  "quick": false
+ },
+ {
+  "code": 709,
+  "name": "Pan de hamburguesas pack x 2",
+  "category": "Sin TACC",
+  "unit": "UNIT",
+  "cost": 3600,
+  "price": 6500,
+  "price_apps": 8200,
+  "quick": false
+ },
+ {
+  "code": 801,
+  "name": "Churros rellenos con ddl",
+  "category": "Churros",
+  "unit": "UNIT",
+  "cost": 670,
+  "price": 1300,
+  "price_apps": 1500,
+  "quick": true
+ },
+ {
+  "code": 851,
+  "name": "Licuado (frutilla, ananá, durazno o banana)",
+  "category": "Licuados",
+  "unit": "UNIT",
+  "cost": 2050,
+  "price": 3500,
+  "price_apps": 4500,
+  "quick": true
+ },
+ {
+  "code": 901,
+  "name": "Combo 1 Clásico",
+  "category": "Combos",
+  "unit": "UNIT",
+  "cost": null,
+  "price": 5000,
+  "price_apps": 6000,
+  "quick": true,
+  "description": "1 Infusión caliente + 100gr. de chipá clásico"
+ },
+ {
+  "code": 902,
+  "name": "Combo 2 Surtido",
+  "category": "Combos",
+  "unit": "UNIT",
+  "cost": null,
+  "price": 6200,
+  "price_apps": 7700,
+  "quick": true,
+  "description": "1 Infusión caliente + 150gr. de chipá surtidos"
+ },
+ {
+  "code": 903,
+  "name": "Combo 3 Full Porá",
+  "category": "Combos",
+  "unit": "UNIT",
+  "cost": null,
+  "price": 8700,
+  "price_apps": 11000,
+  "quick": true,
+  "description": "1 infusión caliente + 200gr. de chipá + 2 churros o 1 porción de budín + 1 jugo de 300ml."
+ },
+ {
+  "code": 904,
+  "name": "Combo 4 Estudiantes",
+  "category": "Combos",
+  "unit": "UNIT",
+  "cost": null,
+  "price": 5200,
+  "price_apps": 5400,
+  "quick": true,
+  "description": "1 Bebida de 500cc + 2 triples de miga"
+ },
+ {
+  "code": 905,
+  "name": "Combo 5 Endulzate",
+  "category": "Combos",
+  "unit": "UNIT",
+  "cost": null,
+  "price": 6800,
+  "price_apps": 7900,
+  "quick": true,
+  "description": "1 Infusión caliente + 1 cumble cookie clásica o 6 mini cookies"
+ },
+ {
+  "code": 906,
+  "name": "Combo 6 (Para Compartir)",
+  "category": "Combos",
+  "unit": "UNIT",
+  "cost": null,
+  "price": 15000,
+  "price_apps": 16900,
+  "quick": true,
+  "description": "2 Infusiones calientes + 200gr. de chipá+ 1 budín de 300gr."
+ }
+]
