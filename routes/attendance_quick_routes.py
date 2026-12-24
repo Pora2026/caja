@@ -10,7 +10,7 @@ from datetime import date, timedelta
 
 from flask import Response, session
 
-from models.attendance import PayProfile, PayRaise, PaySetting, ScheduleTemplate
+from models.attendance import AttendanceReview, PayProfile, PayRaise, PaySetting, ScheduleTemplate
 
 from services.attendance_quick_service import (
     HALF_DAY_DISCOUNT_MIN,
@@ -115,7 +115,7 @@ WEEK_HTML = """
   <span class="st-pend">● Sin confirmar</span>
   <span class="st-ok">● Confirmado</span>
   <span class="st-nov">● Con novedad</span>
-  <span class="st-warn">● Revisar</span>
+  <span class="st-warn">● Revisar: corregí la hora en Asistencia diaria, o tildá "Validar así" y Guardar semana</span>
   <span>📱 Marcas con QR o PIN</span>
   <span>✍ Cargado a mano (sin marca)</span>
 </div>
@@ -143,6 +143,9 @@ WEEK_HTML = """
         </select>
       {% endif %}
       <div class="st {{ c.st_css }}">{{ c.status }}{% if c.marks %} · 📱{{ c.marks }}{% endif %}</div>
+      {% if c.needs_review and can_manage %}
+        <label class="st" style="display:block;color:#b42318;"><input type="checkbox" name="{{ c.vfield }}" value="1"> Validar así</label>
+      {% endif %}
       {% if c.show_detail %}<div class="st"><a href="{{ url_for('attendance_detail', d=c.day, employee=e.employee) }}">Detalle</a></div>{% endif %}
     </td>
     {% endfor %}
@@ -791,6 +794,13 @@ def register_attendance_quick_routes(
     # ------------------------------------------------------------------
     # PC: horarios semanales, un horario por día
     # ------------------------------------------------------------------
+    review_ready = {"ok": False}
+
+    def _review_table():
+        if not review_ready["ok"]:
+            AttendanceReview.__table__.create(bind=db.engine, checkfirst=True)
+            review_ready["ok"] = True
+
     def _write_schedule(user_id: int, d: date, data: dict, emp: str = ""):
         att = _row(emp, d) if emp else None
         old_exp = svc.expected_times_for_employee(emp, d, att) if att is not None else None
@@ -1105,11 +1115,20 @@ def register_attendance_quick_routes(
         if request.method == "POST" and (request.form.get("action") or "") == "save_week":
             try:
                 changed = 0
+                validated = 0
+                me = current_user() if current_user else None
+                manager = svc_can_manage(me)
+                _review_table()
                 for emp in employees:
                     key = svc.emp_key(emp)
                     for d in days:
                         if d > today:
                             continue
+                        if manager and request.form.get(f"v_{key}_{d.isoformat()}"):
+                            if AttendanceReview.query.filter_by(employee=emp, day=d).first() is None:
+                                db.session.add(AttendanceReview(employee=emp, day=d,
+                                                                reviewed_by=me.username if me else None))
+                                validated += 1
                         value = (request.form.get(f"c_{key}_{d.isoformat()}") or "").strip()
                         if not value or value == "KEEP":
                             continue
@@ -1127,12 +1146,16 @@ def register_attendance_quick_routes(
                 return redirect(url_for(
                     "attendance_week",
                     week=monday.isoformat(),
-                    msg=f"Semana guardada. {changed} día(s) actualizados.",
+                    msg=f"Semana guardada. {changed} día(s) actualizados"
+                        + (f", {validated} validado(s)." if validated else "."),
                 ))
             except Exception as ex:  # noqa: BLE001 - se muestra al usuario
                 db.session.rollback()
                 err = str(ex)
 
+        _review_table()
+        reviewed = {(r.employee, r.day) for r in AttendanceReview.query.filter(
+            AttendanceReview.day >= days[0], AttendanceReview.day <= days[-1]).all()}
         grid = []
         pending_total = 0
         for emp in employees:
@@ -1158,6 +1181,9 @@ def register_attendance_quick_routes(
                     "status": "",
                     "st_css": "",
                     "css": "",
+                    "vfield": f"v_{key}_{d.isoformat()}",
+                    "needs_review": False,
+                    "reason": "",
                 }
                 if svc.is_half_shift_holiday_type(hday) or hday == "NO_LABORABLE":
                     cell["css"] = "cell-hol"
@@ -1203,12 +1229,23 @@ def register_attendance_quick_routes(
                             + (f" · {tardy} min tarde" if tardy else "")
                             + (" · ✍ manual" if manual else "")
                         )
+                        reasons = []
                         if tardy:
                             warn = True
-                        if missing_entries(slots, [m.slot for m in marks]):
-                            # Marcó la salida sin la entrada: se paga según horario hasta que se corrija.
+                            reasons.append("llegó tarde")
+                        missing = [s for s in missing_entries(slots, [m.slot for m in marks])
+                                   if not (getattr(row, s, None) or "").strip()]
+                        if missing:
+                            # Marcó la salida sin la entrada: se paga según horario hasta que
+                            # se cargue la hora real o el supervisor lo valide.
                             cell["status"] += " · falta marca de entrada"
                             warn = True
+                            reasons.append("falta la entrada")
+                        if warn and (emp, d) in reviewed:
+                            warn = False
+                            cell["status"] += " · ✔ validado"
+                        cell["needs_review"] = warn
+                        cell["reason"] = ", ".join(reasons)
                         cell["st_css"] = "st-warn" if warn else ("st-nov" if nov else "st-ok")
                 cells.append(cell)
             pending_total += pending

@@ -91,4 +91,32 @@ r = c.post("/asistencia/semana", data={"action": "confirm_past", "week": wk.isof
 t = r.get_data(as_text=True)
 print(re.findall(r"Listo: [^<]*", t))
 assert "Listo:" in t
+
+# Falta marca de entrada: se valida con el tilde, o se arregla cargando la hora
+import datetime as _dt  # noqa: E402
+day = local_today() - timedelta(days=1)
+if day.weekday() == 6:
+    day -= timedelta(days=1)
+with app.app_context():
+    a = A.Attendance.query.filter_by(employee=other, day=day).first() or A.Attendance(employee=other, day=day, mode="AUTO")
+    a.novelty, a.notes, a.morning_in, a.morning_out = None, None, None, "17:05"
+    A.db.session.add(a)
+    A.db.session.add(A.AttendanceMark(user_id=A.User.query.filter_by(username=other).first().id, employee=other,
+                                      day=day, slot="morning_out", source="QR",
+                                      marked_at=_dt.datetime.combine(day, _dt.time(17, 5))))
+    A.db.session.commit()
+wk = day - timedelta(days=day.weekday())
+key = A.attendance_service.emp_key(other)
+t = c.get(f"/asistencia/semana?week={wk}").get_data(as_text=True)
+assert f'name="v_{key}_{day.isoformat()}"' in t, "falta el tilde Validar"
+t = c.post("/asistencia/semana", data={"action": "save_week", "week": wk.isoformat(),
+                                       f"v_{key}_{day.isoformat()}": "1"}, follow_redirects=True).get_data(as_text=True)
+assert "1 validado" in t and "✔ validado" in t, re.findall(r"Semana guardada[^<]*", t)
+with app.app_context():
+    A.db.session.query(A.AttendanceReview if hasattr(A, "AttendanceReview") else __import__("models.attendance", fromlist=["x"]).AttendanceReview).delete()
+    a = A.Attendance.query.filter_by(employee=other, day=day).first()
+    a.morning_in = "08:00"
+    A.db.session.commit()
+t = c.get(f"/asistencia/semana?week={wk}").get_data(as_text=True)
+assert f'name="v_{key}_{day.isoformat()}"' not in t, "con la hora cargada no debe pedir validar"
 print("OK")
