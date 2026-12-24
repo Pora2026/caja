@@ -104,6 +104,23 @@ with app.app_context():
     rid2 = ConsumptionRequest.query.filter_by(user_id=sup_id).first().id
 assert "propios" in ms.post("/m/consumos/aprobar", data={"id": rid2, "action": "approve"}).get_data(as_text=True)
 
+# El admin borra el consumo de prueba (y sale de la asistencia)
+with app.app_context():
+    adm = A.User.query.filter_by(role="admin").first()
+    A.set_mobile_pin(adm, "9999")
+    A.db.session.commit()
+ma = app.test_client()
+ma.post("/m", data={"pin": "9999"})
+assert "Últimos resueltos" in ma.get("/m/consumos/aprobar").get_data(as_text=True)
+assert ms.post("/m/consumos/aprobar", data={"id": rid, "action": "delete"}).status_code == 403
+t = ma.post("/m/consumos/aprobar", data={"id": rid, "action": "delete"}).get_data(as_text=True)
+assert "también de la asistencia" in t, t[-500:]
+with app.app_context():
+    a = A.Attendance.query.filter_by(employee=emp_name, day=local_today()).first()
+    assert not any(c.amount == 2500 for c in A.AttendanceConsumption.query.filter_by(attendance_id=a.id).all())
+    assert ConsumptionRequest.query.get(rid) is None
+assert "Instalar PORA en este celular" in me.get("/m/menu").get_data(as_text=True)
+
 # App del celular
 m = app.test_client().get("/m/manifest.webmanifest")
 assert m.status_code == 200 and b'"start_url": "/m/menu"' in m.data

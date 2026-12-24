@@ -790,6 +790,22 @@ M_MENU_HTML = """
         {% if u.role == 'user' %}
           <a class="btn2" href="{{ url_for('m_consumptions') }}">Cargar consumo</a>
         {% endif %}
+        <details id="install-help" class="muted" style="display:none;border:1px dashed rgba(255,255,255,.25);border-radius:14px;padding:10px 12px;">
+          <summary style="cursor:pointer;font-size:14px;color:#fff;">📲 Instalar PORA en este celular</summary>
+          <ol style="margin:8px 0 0 18px;padding:0;line-height:1.5;">
+            <li>Tocá los 3 puntos ⋮ de Chrome, arriba a la derecha.</li>
+            <li>Tocá <b>Instalar app</b> o <b>Agregar a la pantalla principal</b>.</li>
+            <li>Si dice <b>Abrir app</b>, ya está instalada: buscá el ícono PORA.</li>
+          </ol>
+        </details>
+        <script>
+        setTimeout(function(){
+          var standalone = window.matchMedia('(display-mode: standalone)').matches || navigator.standalone;
+          if(!standalone && !document.getElementById('install-app')){
+            var h=document.getElementById('install-help'); if(h){h.style.display='block';}
+          }
+        }, 2500);
+        </script>
         <a class="btn" href="{{ url_for('m_adv_new') }}">$ Solicitar adelanto</a>
         <a class="btn2" href="{{ url_for(\'m_adv_history\') }}">[Historial] Historial de adelantos</a>
         <a class="btn2" href="{{ url_for('m_rrhh') }}">RRHH{% if u.role == 'user' %} / Mis datos{% endif %}</a>
