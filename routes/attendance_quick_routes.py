@@ -336,6 +336,8 @@ FORTNIGHT_HTML = """
   <a class="btn" href="{{ url_for('attendance_fortnight') }}">Actual</a>
   <a class="btn" href="{{ url_for('attendance_fortnight', fin=next_end) }}">Quincena siguiente &gt;</a>
 </div>
+{% if is_admin and rows %}<div style="margin:6px 0;"><a class="btn" href="{{ url_for('attendance_payslips_zip', fin=end) }}">Descargar todos los recibos (ZIP)</a>
+  <span class="legend">Un PDF por persona, con el detalle de horas, licencias y consumos.</span></div>{% endif %}
 {% if pending_total %}<div class="box pendbox">
   <b>Hay {{ pending_total }} día(s) sin confirmar.</b> Son días ya pasados sin marcas ni carga, así que todavía no se pagan.
   <ul>{% for r in rows if r.pending_days %}<li>{{ r.employee }}: {{ r.pending_days|join(', ') }}</li>{% endfor %}</ul>
@@ -346,8 +348,8 @@ FORTNIGHT_HTML = """
   <tr>
     <th>Empleado</th><th>Días trab.</th><th>Hs planificadas</th><th>Hs pagables</th>
     <th>Tardanzas</th><th>Desc. tardanzas</th><th>Hs a pagar</th>
-    <th>RP</th><th>Licencias</th><th>Vacac.</th><th>Inasist.</th><th>Feriado x2</th>
-    <th>$ x hs</th><th>Bruto</th><th>Consumos / adelantos</th><th>Neto</th><th>Sin confirmar</th>
+    <th>Licencias</th><th>Vacac.</th><th>Inasist.</th><th>Feriados</th>
+    <th>$ x hs</th><th>Bruto</th><th>Consumos / adelantos</th><th>Neto</th>{% if is_admin %}<th>Recibo</th>{% endif %}
   </tr>
   {% for r in rows %}
   <tr class="{{ 'row-lic' if r.on_leave else '' }}">
@@ -365,18 +367,17 @@ FORTNIGHT_HTML = """
       </form>{% elif not r.discount_on %}<div style="font-size:12px;">no se aplica</div>{% endif %}
     {% else %}-{% endif %}</td>
     <td class="pay">{{ r.to_pay }}</td>
-    <td>{{ r.rp }}</td>
     <td>{% if r.lic_lines %}{% for l in r.lic_lines %}<span class="sub" style="color:#333;font-size:13px;">{{ l.value }}</span><span class="sub">{{ l.label }}</span>{% endfor %}{% else %}-{% endif %}</td>
     <td>{{ r.vacation }}</td>
     <td class="{{ 'bad' if r.absences else '' }}">{{ r.absences }}</td>
-    <td>{{ r.holiday_days }}</td>
+    <td>{% if r.hol_lines %}{% for l in r.hol_lines %}<span class="sub" style="color:#333;font-size:13px;">{{ l.value }}</span><span class="sub">{{ l.label }}</span>{% endfor %}{% else %}-{% endif %}</td>
     <td>{{ r.rate_txt }}</td>
     <td>{{ r.gross|money }}</td>
     <td>{% if r.cons_items %}<details><summary>{{ r.consumptions|money }}</summary>
       <table>{% for c in r.cons_items %}<tr><td>{{ c.day }}</td><td>{{ c.item }}</td><td>{{ c.amount|money }}</td></tr>{% endfor %}</table>
     </details>{% else %}{{ r.consumptions|money }}{% endif %}</td>
     <td class="pay">{{ r.net|money }}</td>
-    <td class="{{ 'pend' if r.pending else '' }}">{{ r.pending }}</td>
+    {% if is_admin %}<td><a href="{{ url_for('attendance_payslip', fin=end, uid=r.uid) }}">PDF</a></td>{% endif %}
   </tr>
   {% endfor %}
 </table>
@@ -427,6 +428,7 @@ FORTNIGHT_HTML = """
 <div class="legend">
   <b>Desc. tardanzas</b>: con 3 tardanzas o más en la quincena se descuenta ½ día (4:35) por cada 3. El admin puede destildar "aplicar" para no descontarlo esa quincena.
   <b>Hs a pagar</b> = Hs pagables − descuento por tardanzas.
+  <b>Feriados</b>: "Paga x2" se trabaja y paga doble; "Feriado común" es medio turno y paga normal; "Cerrado" no se trabaja y paga la jornada del horario de ese día, sin confirmar nada.
   Las tardanzas cuentan desde la hora planificada + 5 min; una tardanza justificada con RP no cuenta.
   Las horas de más se pagan solo si están justificadas.
   <b>Bruto</b> = Hs a pagar × $ x hs. <b>Neto</b> = Bruto - consumos - adelantos (los adelantos se cargan como consumo).
@@ -463,6 +465,7 @@ M_FORTNIGHT_HTML = """
         <div class="dr">Bruto <span class="h">{{ r.gross|money }}</span></div>
         <div class="dr">Consumos y adelantos <span class="h">{{ r.consumptions|money }}</span></div>
         <div class="dr"><b>Neto</b> <span class="h">{{ r.net|money }}</span></div>
+        <a class="btn2" style="margin-top:10px;" href="{{ url_for('m_my_payslip', fin=end) }}">Descargar mi recibo (PDF)</a>
         {% if r.pending %}<div class="muted" style="margin-top:6px;">{{ r.pending }} día(s) sin confirmar todavía.</div>{% endif %}
       {% endfor %}
       <div class="muted" style="margin-top:8px;">Es un cálculo previo. El encargado confirma el pago.</div>
@@ -1196,6 +1199,11 @@ def register_attendance_quick_routes(
                     cell["status"] = f"{svc.fmt_minutes(minutes)} · Vacaciones"
                     cell["st_css"] = "st-nov"
                     cell["css"] = cell["css"] or "cell-vac"
+                elif hday == "NO_LABORABLE" and slots and not has_payload:
+                    minutes = svc.planned_minutes_from_expected(expected)
+                    total_min += minutes
+                    cell["status"] = f"{svc.fmt_minutes(minutes)} · Feriado, cerrado: paga normal"
+                    cell["st_css"] = "st-nov"
                 elif future and (getattr(row, "novelty", None) or "") == "Licencia paga":
                     cell["css"] = cell["css"] or "cell-vac"
                     cell["status"] = row.notes or "Licencia paga"
@@ -1500,7 +1508,9 @@ def register_attendance_quick_routes(
             pending_days = []
             cons_items = []
             leave_by_reason = {}
+            hol = {"LABORABLE": 0, "MEDIO_DIA": 0, "NO_LABORABLE": 0}
             for d in days:
+                hday = (svc.get_holiday_type(d) or "").upper().strip()
                 row, expected, layout, has_payload = _day_info(emp, d)
                 slots = planned_slots(expected, layout)
                 if slots:
@@ -1517,6 +1527,10 @@ def register_attendance_quick_routes(
                     if slots and _is_vacation(emp, d, row):
                         # Vacaciones cargadas en Configuración: se paga la jornada planificada.
                         vacation += 1
+                        payable += svc.planned_minutes_from_expected(expected)
+                    elif slots and hday == "NO_LABORABLE":
+                        # Local cerrado: no se trabaja y se paga la jornada del horario.
+                        hol["NO_LABORABLE"] += 1
                         payable += svc.planned_minutes_from_expected(expected)
                     elif slots and d <= today:
                         pending += 1
@@ -1543,7 +1557,9 @@ def register_attendance_quick_routes(
                     leave_by_reason[why] = leave_by_reason.get(why, 0) + 1
                 elif nov == "Inasistencia":
                     absences += 1
-                if (svc.get_holiday_type(d) or "").upper() == "LABORABLE":
+                if hday in hol and slots:
+                    hol[hday] += 1
+                if hday == "LABORABLE":
                     holiday_days += 1
                 t = _day_tardy(row, expected)
                 if t:
@@ -1572,8 +1588,14 @@ def register_attendance_quick_routes(
                 "pending_days": pending_days,
                 "cons_items": cons_items,
                 "on_leave": bool(vacation or leave or sick or exam),
+                "hol_lines": [
+                    {"value": f"{n} d", "label": lbl} for key_, lbl in
+                    (("LABORABLE", "Paga x2"), ("MEDIO_DIA", "Feriado común"), ("NO_LABORABLE", "Cerrado, paga normal"))
+                    for n in [hol[key_]] if n
+                ],
                 "lic_lines": (
-                    ([{"value": svc.fmt_minutes(sick), "label": "Enfermedad"}] if sick else [])
+                    ([{"value": svc.fmt_minutes(rp), "label": "Razones particulares"}] if rp else [])
+                    + ([{"value": svc.fmt_minutes(sick), "label": "Enfermedad"}] if sick else [])
                     + ([{"value": f"{exam} d", "label": "Examen"}] if exam else [])
                     + [{"value": f"{n} d", "label": why.capitalize()} for why, n in leave_by_reason.items()]
                 ),
@@ -1650,6 +1672,49 @@ def register_attendance_quick_routes(
             profiles=profile_rows,
             raises=raises,
         )
+
+    def _payslip_for(u, start, end):
+        from services.payslip_service import build_payslip
+
+        rows, _pending = _fortnight_rows([u], start, end, local_today())
+        return build_payslip(rows[0], f"{start.strftime('%d/%m/%Y')} al {end.strftime('%d/%m/%Y')}",
+                             end.strftime("%d/%m/%Y"))
+
+    def _slip_name(u, end) -> str:
+        safe = "".join(ch for ch in (u.username or "colaborador") if ch.isalnum()) or "colaborador"
+        return f"Liquidacion_{safe}_{end.strftime('%Y-%m-%d')}.pdf"
+
+    @app.route("/asistencia/quincena/recibo", endpoint="attendance_payslip")
+    @login_required
+    def attendance_payslip():
+        me = current_user() if current_user else None
+        start, end = _fortnight_period()
+        uid = int(request.args.get("uid") or (me.id if me else 0))
+        if me is None or (me.role != "admin" and me.id != uid):
+            return Response("Solo administradores.", status=403)
+        u = svc.User.query.get(uid)
+        if u is None:
+            return Response("Colaborador inexistente.", status=404)
+        pdf = _payslip_for(u, start, end)
+        return Response(pdf, mimetype="application/pdf",
+                        headers={"Content-Disposition": f'attachment; filename="{_slip_name(u, end)}"'})
+
+    @app.route("/asistencia/quincena/recibos.zip", endpoint="attendance_payslips_zip")
+    @login_required
+    def attendance_payslips_zip():
+        import io
+        import zipfile
+
+        me = current_user() if current_user else None
+        if me is None or me.role != "admin":
+            return Response("Solo administradores.", status=403)
+        start, end = _fortnight_period()
+        buf = io.BytesIO()
+        with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as z:
+            for u in svc.collaborators(include_inactive=False):
+                z.writestr(_slip_name(u, end), _payslip_for(u, start, end))
+        return Response(buf.getvalue(), mimetype="application/zip",
+                        headers={"Content-Disposition": f'attachment; filename="Liquidaciones_{end.isoformat()}.zip"'})
 
     @app.route("/asistencia/quincena/valores", methods=["POST"])
     @login_required
@@ -1742,8 +1807,18 @@ def register_attendance_quick_routes(
             end_txt=end.strftime("%d/%m/%Y"),
             prev_end=(end - timedelta(days=14)).isoformat(),
             next_end=(end + timedelta(days=14)).isoformat(),
+            end=end.isoformat(),
             rows=rows,
         )
+
+    @app.route("/m/quincena/recibo", endpoint="m_my_payslip")
+    @mobile_login_required
+    def m_my_payslip():
+        u = mobile_current_user()
+        start, end = _fortnight_period()
+        pdf = _payslip_for(u, start, end)
+        return Response(pdf, mimetype="application/pdf",
+                        headers={"Content-Disposition": f'attachment; filename="{_slip_name(u, end)}"'})
 
     @app.route("/m/mis-horas")
     @mobile_login_required

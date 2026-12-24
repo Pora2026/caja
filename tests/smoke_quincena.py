@@ -119,4 +119,23 @@ with app.app_context():
     A.db.session.commit()
 t = c.get(f"/asistencia/semana?week={wk}").get_data(as_text=True)
 assert f'name="v_{key}_{day.isoformat()}"' not in t, "con la hora cargada no debe pedir validar"
+
+# Feriado cerrado: paga la jornada sin confirmar
+hol_day = end - timedelta(days=1)
+with app.app_context():
+    A.db.session.add(A.CalendarDay(day=hol_day, holiday_type="NO_LABORABLE"))
+    A.db.session.commit()
+h = c.get(f"/asistencia/quincena?fin={end}").get_data(as_text=True)
+assert "Cerrado, paga normal" in h and "<th>RP</th>" not in h and "Sin confirmar</th>" not in h
+
+# Recibos PDF
+r = c.get(f"/asistencia/quincena/recibo?fin={end}&uid={uid}")
+assert r.status_code == 200 and r.data[:4] == b"%PDF", r.status_code
+z = c.get(f"/asistencia/quincena/recibos.zip?fin={end}")
+assert z.status_code == 200 and z.data[:2] == b"PK"
+open(os.path.join(os.environ.get("KIROCREW_SCRATCH", "."), "recibo_prueba.pdf"), "wb").write(r.data)
+e = app.test_client()
+with e.session_transaction() as s:
+    s["user_id"] = uid
+assert e.get(f"/asistencia/quincena/recibo?fin={end}&uid={aid}").status_code == 403
 print("OK")
