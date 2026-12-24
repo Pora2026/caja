@@ -193,6 +193,17 @@ class ConsumptionRequest(db.Model):
     comment = db.Column(db.String(150))
 
 
+class AttendanceReview(db.Model):
+    """Día revisado por un supervisor en la carga semanal: ya no se marca para revisar."""
+    __tablename__ = "attendance_review"
+    __table_args__ = (db.UniqueConstraint("employee", "day", name="uq_attendance_review"),)
+    id = db.Column(db.Integer, primary_key=True)
+    employee = db.Column(db.String(50), nullable=False)
+    day = db.Column(db.Date, nullable=False)
+    reviewed_by = db.Column(db.String(50))
+    reviewed_at = db.Column(db.DateTime, default=datetime.utcnow)
+
+
 class CalendarDay(db.Model):
     id = db.Column(db.Integer, primary_key=True)
     day = db.Column(db.Date, unique=True, nullable=False)

@@ -76,7 +76,7 @@ with app.app_context():
 wk = pc.get(f"/asistencia/semana?week={mon}").get_data(as_text=True)
 assert "paternidad" in wk
 q = pc.get("/asistencia/quincena").get_data(as_text=True)
-assert "<th>Licencia</th>" in q
+assert "<th>Licencias</th>" in q and "Paternidad" in q
 
 # 3) Borrar la licencia limpia los dias
 with app.app_context():
