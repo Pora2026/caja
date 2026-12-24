@@ -29,6 +29,7 @@ QUICK_CHOICES = (
     ("Vacaciones", "Vacaciones"),
     ("Curso", "Curso"),
     ("Examen", "Examen"),
+    ("Licencia paga", "Licencia paga"),
     ("Delivery", "Delivery"),
 )
 QUICK_VALUES = {value for value, _label in QUICK_CHOICES}
@@ -94,7 +95,7 @@ def detect_preset(data: dict) -> tuple[str, bool]:
 PAY_ANCHOR = date(2027, 1, 2)  # primer sábado de pago con las reglas nuevas
 TARDIES_PER_DISCOUNT = 3       # cada 3 tardanzas en el mes
 HALF_DAY_DISCOUNT_MIN = 275    # se descuenta medio día (9:10 / 2 = 4:35)
-JUSTIFIED_NOVELTIES = ("Razones particulares", "Enfermedad", "Examen", "Vacaciones")
+JUSTIFIED_NOVELTIES = ("Razones particulares", "Enfermedad", "Examen", "Licencia paga", "Vacaciones")
 
 
 def fortnight_for(d: date) -> tuple[date, date]:
@@ -291,9 +292,9 @@ def apply_quick_choice(row, choice: str, expected: dict, layout: str) -> bool:
         row.novelty = None if choice == "OK" else "Curso"
         row.novelty_minutes = 0
         _fill_planned_times(row, expected, slots)
-    elif choice == "Examen":
-        # Licencia por examen: no hay horas en el local; se paga la jornada.
-        row.novelty = "Examen"
+    elif choice in ("Examen", "Licencia paga"):
+        # Examen o licencia paga: no hay horas en el local; se paga la jornada.
+        row.novelty = choice
         row.novelty_minutes = 0
         for field in SLOT_FIELDS:
             setattr(row, field, None)

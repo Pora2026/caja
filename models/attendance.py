@@ -163,6 +163,36 @@ class Vacation(db.Model):
     end_day = db.Column(db.Date, nullable=False)
 
 
+class PaidLeave(db.Model):
+    """Licencia paga por un rango de días (paternidad, casamiento, duelo...).
+
+    Cada día del rango queda en Attendance con la novedad 'Licencia paga' y el
+    motivo en notas; esta tabla guarda el rango para listarlo y borrarlo.
+    """
+    __tablename__ = "paid_leave"
+    id = db.Column(db.Integer, primary_key=True)
+    employee = db.Column(db.String(50), nullable=False)
+    start_day = db.Column(db.Date, nullable=False)
+    end_day = db.Column(db.Date, nullable=False)
+    reason = db.Column(db.String(120))
+
+
+class ConsumptionRequest(db.Model):
+    """Consumo cargado por el colaborador desde el celular, a aprobar por un supervisor."""
+    __tablename__ = "consumption_request"
+    id = db.Column(db.Integer, primary_key=True)
+    user_id = db.Column(db.Integer, db.ForeignKey("user.id"), nullable=False)
+    employee = db.Column(db.String(50), nullable=False)
+    day = db.Column(db.Date, nullable=False)
+    item = db.Column(db.String(80), nullable=False)
+    amount = db.Column(db.Integer, nullable=False)
+    status = db.Column(db.String(10), nullable=False, default="PENDING")  # PENDING / APPROVED / REJECTED
+    created_at = db.Column(db.DateTime, default=datetime.utcnow)
+    decided_by = db.Column(db.String(50))
+    decided_at = db.Column(db.DateTime)
+    comment = db.Column(db.String(150))
+
+
 class CalendarDay(db.Model):
     id = db.Column(db.Integer, primary_key=True)
     day = db.Column(db.Date, unique=True, nullable=False)

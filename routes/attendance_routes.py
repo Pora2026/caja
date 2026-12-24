@@ -1,7 +1,11 @@
 from __future__ import annotations
 
+from services.roles import manager_required
+
 from datetime import date, timedelta
 from typing import Optional
+
+from models.attendance import PaidLeave
 
 ATT_CONFIG_HTML = """
 <!doctype html>
@@ -125,6 +129,55 @@ ATT_CONFIG_HTML = """
         {% endfor %}
         {% if not vacations %}
         <tr><td colspan="4" class="muted">Sin vacaciones configuradas.</td></tr>
+        {% endif %}
+      </table>
+    </div>
+
+    <div class="box">
+      <h3 style="margin-top:0;">Licencias pagas</h3>
+      <div class="muted">Paternidad, casamiento, duelo, mudanza... Se paga la jornada del horario de cada día.</div>
+      <form method="post" style="display:flex; gap:10px; flex-wrap:wrap; align-items:end; margin-top:8px;">
+        <input type="hidden" name="action" value="add_leave">
+        <div>
+          <label class="muted">Colaborador</label><br>
+          <select name="emp" required>
+            {% for e in employees %}<option value="{{e}}">{{e}}</option>{% endfor %}
+          </select>
+        </div>
+        <div>
+          <label class="muted">Desde</label><br>
+          <input type="date" name="start" required>
+        </div>
+        <div>
+          <label class="muted">Hasta</label><br>
+          <input type="date" name="end" required>
+        </div>
+        <div>
+          <label class="muted">Motivo</label><br>
+          <input type="text" name="reason" maxlength="120" placeholder="Ej.: paternidad">
+        </div>
+        <div><button class="btn">Agregar</button></div>
+      </form>
+
+      <table style="margin-top:12px;width:100%;">
+        <tr><th>Colaborador</th><th>Desde</th><th>Hasta</th><th>Motivo</th><th>Accion</th></tr>
+        {% for lv in leaves %}
+        <tr>
+          <td>{{lv.employee}}</td>
+          <td>{{lv.start_day.strftime('%d/%m/%Y')}}</td>
+          <td>{{lv.end_day.strftime('%d/%m/%Y')}}</td>
+          <td>{{lv.reason or '-'}}</td>
+          <td>
+            <form method="post" style="display:inline;">
+              <input type="hidden" name="action" value="del_leave">
+              <input type="hidden" name="id" value="{{lv.id}}">
+              <button class="btn">Borrar</button>
+            </form>
+          </td>
+        </tr>
+        {% endfor %}
+        {% if not leaves %}
+        <tr><td colspan="5" class="muted">Sin licencias cargadas.</td></tr>
         {% endif %}
       </table>
     </div>
@@ -392,7 +445,7 @@ ASISTENCIA_HTML = """
     <h2 style="margin:0;">Asistencia</h2>
     <div class="muted"><a href="{{ url_for('home') }}"><- Volver al menu</a></div>
   </div>
-  {% if monday_reminder %}
+  {% if monday_reminder and can_manage %}
   <div class="box" id="weekly-reminder" style="margin:12px 0;border-color:#e6b45b;background:#fff4d6;">
     <b>{{ 'Validar horarios semanales' if weekly_loaded else 'Cargar horarios semanales' }}</b>
     <a class="btn" href="{{ url_for('attendance_weekly_schedule', week=current_week) }}" style="margin-left:12px;">{{ 'Validar horarios' if weekly_loaded else 'Cargar horarios' }}</a>
@@ -403,6 +456,7 @@ ASISTENCIA_HTML = """
     <a class="btn" href="{{ url_for('attendance_week', week=d) }}"><b>Carga semanal</b></a>
     <a class="btn" href="{{ url_for('attendance_fortnight') }}">Quincena</a>
     <a class="btn" href="{{ url_for('attendance_qr_screen') }}">Pantalla QR</a>
+    {% if can_manage %}
     <a class="btn" href="{{ url_for('attendance_weekly_schedule', week=d) }}">Horarios semanales</a>
     <a class="btn" href="{{ url_for('att_config') }}">Configuracion</a>
     <details class="toolbox">
@@ -414,6 +468,7 @@ ASISTENCIA_HTML = """
         <a class="btn" href="{{ url_for('import_asistencia_json') }}">Importar JSON</a>
       </div>
     </details>
+    {% endif %}
   </div>
 </div>
 
@@ -677,6 +732,52 @@ ATTENDANCE_DETAIL_HTML = """
     <div style="margin-top:6px;"><b>Horas trabajadas:</b> {{worked_time}}</div>
   </div>
 
+  {% if msg %}<div class="box" style="margin-top:12px;border-color:#7ad2a4;background:#dff5e6;"><b>{{msg}}</b></div>{% endif %}
+
+  {% if can_manage %}
+  <details class="box" style="margin-top:12px;border-color:#5a2ca0;" {% if err %}open{% endif %}>
+    <summary style="cursor:pointer;font-size:16px;"><b>✏️ Cambiar el horario de este día</b></summary>
+    <div class="muted" style="margin:6px 0 10px;">Solo cambia el {{d}} de {{employee}}. Para toda la semana, usá
+      <a href="{{ url_for('attendance_weekly_schedule', week=d) }}">Horarios semanales</a>.</div>
+    <form method="post" action="{{ url_for('attendance_day_schedule') }}" id="day-sched">
+      <input type="hidden" name="d" value="{{d}}">
+      <input type="hidden" name="employee" value="{{employee}}">
+      <div class="detail-grid">
+        <div class="field">
+          <label class="muted">1. Elegí un horario guardado</label>
+          <select id="tpl-pick">
+            <option value="">(a mano)</option>
+            {% for t in schedule_templates %}<option value="{{ loop.index0 }}">{{ t.name }}</option>{% endfor %}
+            <option value="F">Franco</option>
+          </select>
+        </div>
+      </div>
+      <div class="muted" style="margin:10px 0 4px;">2. Revisá o cambiá las horas (el turno 2 queda vacío si es corrido)</div>
+      <div class="detail-grid">
+        <div class="field"><label class="muted">Turno 1 entra</label><input type="time" name="i1" value="{{ day_slots[0] }}"></div>
+        <div class="field"><label class="muted">Turno 1 sale</label><input type="time" name="o1" value="{{ day_slots[1] }}"></div>
+        <div class="field"><label class="muted">Turno 2 entra</label><input type="time" name="i2" value="{{ day_slots[2] }}"></div>
+        <div class="field"><label class="muted">Turno 2 sale</label><input type="time" name="o2" value="{{ day_slots[3] }}"></div>
+      </div>
+      <div class="field" style="margin-top:10px;">
+        <label class="muted">3. Motivo (obligatorio)</label>
+        <input style="width:100%;" name="reason" maxlength="150" required placeholder="Ej.: cubre a Pato / víspera de Navidad">
+      </div>
+      <button class="btn" type="submit" style="margin-top:10px;">Guardar horario del día</button>
+    </form>
+    <script>
+    (function(){
+      var t={{ schedule_templates|tojson }}, f=document.getElementById('day-sched'), s=document.getElementById('tpl-pick');
+      s.onchange=function(){
+        var v=s.value; if(v===''){return;}
+        var x=(v==='F')?['','','','']:t[+v].slots;
+        ['i1','o1','i2','o2'].forEach(function(n,i){ f.elements[n].value=x[i]||''; });
+      };
+    })();
+    </script>
+  </details>
+  {% endif %}
+
   <form method="post" style="margin-top:14px;">
     <input type="hidden" name="d" value="{{d}}">
     <input type="hidden" name="employee" value="{{employee}}">
@@ -713,7 +814,7 @@ ATTENDANCE_DETAIL_HTML = """
 
       <div class="field" style="margin-top:12px;">
         <label class="muted">Notas</label>
-        <input style="width:100%;" name="notes" value="{{notes}}" placeholder="Detalle opcional">
+        <input style="width:100%;" name="notes" value="{{notes}}" placeholder="Detalle opcional (ej.: licencia por paternidad)">
       </div>
     </div>
 
@@ -811,11 +912,56 @@ def register_attendance_routes(
     attendance_service,
     BASE_CSS,
 ):
+    _leave_table = {'ok': False}
+
+    def _leave_note(reason: str) -> str:
+        return f"Licencia: {reason}" if reason else "Licencia paga"
+
+    def _set_leave_days(emp: str, start: date, end: date, reason: str) -> int:
+        """Marca cada día del rango (salvo domingos) con la novedad 'Licencia paga'."""
+        note = _leave_note(reason)
+        count = 0
+        d = start
+        while d <= end:
+            if d.weekday() != 6:
+                row = Attendance.query.filter_by(day=d, employee=emp).first()
+                if row is None:
+                    row = Attendance(day=d, employee=emp, mode='AUTO')
+                    db.session.add(row)
+                if row.group_code not in ('A', 'B'):
+                    row.group_code = attendance_service.group_for_employee_on_day(emp, d)
+                row.novelty = 'Licencia paga'
+                row.novelty_minutes = 0
+                row.morning_in = row.morning_out = None
+                row.afternoon_in = row.afternoon_out = None
+                row.notes = note
+                count += 1
+            d += timedelta(days=1)
+        return count
+
+    def _clear_leave_days(lv) -> None:
+        note = _leave_note(lv.reason or '')
+        rows = Attendance.query.filter(
+            Attendance.employee == lv.employee,
+            Attendance.day >= lv.start_day,
+            Attendance.day <= lv.end_day,
+            Attendance.novelty == 'Licencia paga',
+        ).all()
+        for row in rows:
+            row.novelty = None
+            if (row.notes or '') == note:
+                row.notes = None
+
     @app.route('/asistencia/config', methods=['GET', 'POST'])
     @login_required
+    @manager_required
     def att_config():
         err = None
         msg = None
+        if not _leave_table['ok']:
+            # En Render (gunicorn) no siempre corre init_db: la tabla se crea sola.
+            PaidLeave.__table__.create(bind=db.engine, checkfirst=True)
+            _leave_table['ok'] = True
 
         if request.method == 'POST':
             action = (request.form.get('action') or '').strip()
@@ -875,6 +1021,30 @@ def register_attendance_routes(
                         db.session.commit()
                     msg = 'Vacaciones borradas.'
 
+                elif action == 'add_leave':
+                    emp = (request.form.get('emp') or '').strip()
+                    if emp not in attendance_service.active_employee_names():
+                        raise ValueError('Colaborador invalido.')
+                    start = date.fromisoformat(request.form.get('start'))
+                    end = date.fromisoformat(request.form.get('end'))
+                    if start > end:
+                        start, end = end, start
+                    if (end - start).days > 120:
+                        raise ValueError('La licencia no puede superar 120 dias.')
+                    reason = (request.form.get('reason') or '').strip()[:120]
+                    db.session.add(PaidLeave(employee=emp, start_day=start, end_day=end, reason=reason or None))
+                    days = _set_leave_days(emp, start, end, reason)
+                    db.session.commit()
+                    msg = f'Licencia paga agregada: {days} dia(s).'
+
+                elif action == 'del_leave':
+                    lv = db.session.get(PaidLeave, int(request.form.get('id') or 0))
+                    if lv:
+                        _clear_leave_days(lv)
+                        db.session.delete(lv)
+                        db.session.commit()
+                    msg = 'Licencia borrada.'
+
             except Exception as ex:
                 db.session.rollback()
                 err = str(ex)
@@ -907,6 +1077,7 @@ def register_attendance_routes(
             active_collaborators=active_collaborators,
             inactive_collaborators=inactive_collaborators,
             vacations=vacations,
+            leaves=PaidLeave.query.order_by(PaidLeave.start_day.desc()).all(),
             err=err,
             msg=msg,
         )
@@ -915,6 +1086,7 @@ def register_attendance_routes(
     # la grilla por día de attendance_quick_routes; queda accesible por las dudas.
     @app.route('/asistencia/horarios-anterior', methods=['GET', 'POST'])
     @login_required
+    @manager_required
     def attendance_weekly_schedule_old():
         raw_week = (
             request.args.get('week')
@@ -1630,7 +1802,8 @@ def register_attendance_routes(
         if emp_name not in active_employees:
             return redirect(url_for('asistencia', d=d))
 
-        err = None
+        err = request.args.get('err')
+        msg = request.args.get('msg')
         row = Attendance.query.filter_by(day=day_obj, employee=emp_name).first()
         if not row:
             row = Attendance(day=day_obj, employee=emp_name, mode='AUTO')
@@ -1747,9 +1920,30 @@ def register_attendance_routes(
             'limit_label': attendance_service.fmt_minutes(sick_raw['limit_min']),
         }
 
+        try:
+            from models.attendance import ScheduleTemplate
+            tpls = [
+                {'name': t.name, 'slots': [t.in1 or '', t.out1 or '', t.in2 or '', t.out2 or '']}
+                for t in ScheduleTemplate.query.order_by(ScheduleTemplate.sort.asc(), ScheduleTemplate.id.asc()).all()
+            ]
+        except Exception:
+            db.session.rollback()
+            tpls = []
+        mi_, mo_ = exp.get('morning_in') or '', exp.get('morning_out') or ''
+        ai_, ao_ = exp.get('afternoon_in') or '', exp.get('afternoon_out') or ''
+        if mi_ and ai_:
+            day_slots = [mi_, mo_, ai_, ao_]
+        elif mi_:
+            day_slots = [mi_, mo_, '', '']
+        else:
+            day_slots = [ai_, ao_, '', '']
+
         return render_template_string(
             ATTENDANCE_DETAIL_HTML,
             base_css=BASE_CSS,
+            msg=msg,
+            day_slots=day_slots,
+            schedule_templates=tpls,
             d=d,
             employee=emp_name,
             group=g,

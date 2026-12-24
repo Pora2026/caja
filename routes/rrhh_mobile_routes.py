@@ -8,6 +8,7 @@ from flask import abort
 from models.attendance import PaySetting
 from models.rrhh import EmployeeProfile
 from services.attendance_quick_service import fortnight_for, local_today
+from services.roles import is_supervisor
 
 JORNADA_MIN = 550  # 9:10, la jornada completa
 FIELDS_SELF = (
@@ -88,6 +89,7 @@ M_RRHH_HTML = """
   <div class="sub">{{ position or "Puesto sin cargar" }}</div>
   {% if msg %}<div class="ok">{{ msg }}</div>{% endif %}
   {% if err %}<div class="err">{{ err }}</div>{% endif %}
+  {% if list_url %}<div style="margin-bottom:12px;"><a class="btn2" href="{{ list_url }}">Ver todos los colaboradores</a></div>{% endif %}
 
   <div class="sec">
     {% if photo %}<img class="avatar" src="{{ photo }}" alt="Foto">{% else %}<div class="avatar"></div>{% endif %}
@@ -112,6 +114,7 @@ M_RRHH_HTML = """
     <div class="kv"><span>Enfermedad disponible</span><span>{{ sick_left }} d&iacute;as</span></div>
   </div>
 
+  {% if show_money %}
   <div class="sec">
     <h3>Quincena en curso ({{ q_start }} al {{ q_end }})</h3>
     {% for c in cons %}
@@ -120,7 +123,9 @@ M_RRHH_HTML = """
     {% if not cons %}<div class="kv"><span>Sin consumos ni adelantos</span><span>-</span></div>{% endif %}
     <div class="kv"><b>Total</b><b>{{ cons_total|money }}</b></div>
   </div>
+  {% endif %}
 
+  {% if can_edit %}
   <div class="sec">
     <details {% if open_edit %}open{% endif %}>
       <summary>Editar mis datos</summary>
@@ -140,6 +145,7 @@ M_RRHH_HTML = """
       </form>
     </details>
   </div>
+  {% endif %}
 </div></div>
 <script>
 document.getElementById('photo-file').addEventListener('change', function (e) {
@@ -239,9 +245,14 @@ def register_rrhh_routes(app, *, db, mobile_login_required, mobile_current_user,
             total += amt
             cons.append({"day": a.day.strftime("%d/%m"), "item": c.item or "consumo", "amount": amt})
         is_admin = viewer.role == "admin"
+        own = viewer.id == target.id
+        sup = is_supervisor(viewer)
         return render_template_string(
             M_RRHH_HTML,
-            mobile_css=MOBILE_BASE_CSS, back_url=url_for("m_rrhh_list") if is_admin else url_for("m_menu"),
+            mobile_css=MOBILE_BASE_CSS,
+            back_url=url_for("m_rrhh_list") if (is_admin or (sup and not own)) else url_for("m_menu"),
+            list_url=url_for("m_rrhh_list") if (sup and own) else "",
+            can_edit=is_admin or own, show_money=is_admin or own,
             name=emp, position=p.position, p=p, photo=p.photo, hire_txt=hire.strftime("%d/%m/%Y") if hire else "",
             hire_iso=hire.isoformat() if hire else "", seniority=seniority_text(hire, today), year=year,
             vac_total=vac_total, vac_taken=taken, vac_left=max(0, (vac_total or 0) - taken),
@@ -300,7 +311,7 @@ def register_rrhh_routes(app, *, db, mobile_login_required, mobile_current_user,
     def m_rrhh_list():
         _ensure()
         u = mobile_current_user()
-        if u.role != "admin":
+        if u.role != "admin" and not is_supervisor(u):
             abort(403)
         return render_template_string(M_RRHH_LIST_HTML, mobile_css=MOBILE_BASE_CSS,
                                       users=attendance_service.collaborators(include_inactive=False),
@@ -311,12 +322,17 @@ def register_rrhh_routes(app, *, db, mobile_login_required, mobile_current_user,
     def m_rrhh_user(uid: int):
         _ensure()
         viewer = mobile_current_user()
-        if viewer.role != "admin":
+        is_admin = viewer.role == "admin"
+        if not is_admin and not is_supervisor(viewer):
             abort(403)
         target = db.session.get(type(viewer), uid)
         if target is None:
             abort(404)
+        if not is_admin and target.id == viewer.id:
+            return redirect(url_for("m_rrhh"))
         msg = err = None
+        if request.method == "POST" and not is_admin:
+            abort(403)  # el supervisor ve los datos de los demás, no los edita
         if request.method == "POST":
             try:
                 _save(target, viewer)

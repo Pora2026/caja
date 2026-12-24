@@ -51,6 +51,8 @@ from routes.attendance_io_routes import register_attendance_io_routes
 from routes.attendance_quick_routes import register_attendance_quick_routes
 from routes.rrhh_mobile_routes import register_rrhh_routes
 from routes.push_routes import register_push_routes
+from routes.consumption_mobile_routes import register_consumption_routes
+from services.roles import register_role_context
 from routes.caja_routes import register_caja_routes
 from routes.wholesale_routes import register_wholesale_routes
 from extensions import db
@@ -219,6 +221,7 @@ NOVELTY_ITEMS = [
     "Enfermedad",
     "Curso",
     "Examen",
+    "Licencia paga",
     "Vacaciones",
     "Delivery",
     "Otros",
@@ -712,7 +715,28 @@ MOBILE_BASE_CSS = """
   .decide-form{display:flex; flex-direction:column; gap:10px;}
   .decide-form .comment{width:100%; box-sizing:border-box; padding:10px 12px; border-radius:14px; border:1px solid rgba(255,255,255,0.12); background:rgba(255,255,255,0.06); color:#fff; font-size:14px;}
   .decide-form .actions{display:flex; gap:10px; align-items:center; justify-content:flex-start; flex-wrap:wrap;}
+  #install-app{position:fixed; left:14px; right:14px; bottom:14px; max-width:532px; margin:0 auto; z-index:50; background:#5a2ca0; border:0; box-shadow:0 6px 20px rgba(0,0,0,.4);}
 </style>
+<link rel="manifest" href="/m/manifest.webmanifest">
+<meta name="theme-color" content="#0f0f14">
+<link rel="apple-touch-icon" href="/static/m-icon-192.png">
+<script>
+(function(){
+ if('serviceWorker' in navigator){navigator.serviceWorker.register('/m/sw.js').catch(function(){});}
+ var ev=null;
+ window.addEventListener('beforeinstallprompt',function(e){
+  e.preventDefault(); ev=e;
+  function show(){
+   if(document.getElementById('install-app')){return;}
+   var b=document.createElement('button'); b.id='install-app'; b.className='btn'; b.type='button';
+   b.textContent='Instalar PORA en este celular';
+   b.onclick=function(){ev.prompt(); ev.userChoice.finally(function(){b.remove();});};
+   document.body.appendChild(b);
+  }
+  if(document.body){show();}else{document.addEventListener('DOMContentLoaded',show);}
+ });
+})();
+</script>
 <script defer src="/mayoristas/alerts.js"></script>
 """
 
@@ -755,7 +779,7 @@ M_MENU_HTML = """
   <div class="wrap">
     <div class="card">
       <div class="title">PORA Mobile</div>
-      <div class="sub">Hola, <b>{{u.username}}</b> <span class="pill">{{u.role}}</span></div>
+      <div class="sub">Hola, <b>{{u.username}}</b> <span class="pill">{{ role_txt or u.role }}</span></div>
 
       <div class="grid" style="margin-top:10px;">
         {% if u.role == 'user' %}
@@ -763,12 +787,20 @@ M_MENU_HTML = """
           <a class="btn2" href="{{ url_for('m_my_hours') }}">Mis horas de la semana</a>
           <a class="btn2" href="{{ url_for('m_my_fortnight') }}">Mi quincena</a>
         {% endif %}
+        {% if u.role == 'user' %}
+          <a class="btn2" href="{{ url_for('m_consumptions') }}">Cargar consumo</a>
+        {% endif %}
         <a class="btn" href="{{ url_for('m_adv_new') }}">$ Solicitar adelanto</a>
         <a class="btn2" href="{{ url_for(\'m_adv_history\') }}">[Historial] Historial de adelantos</a>
         <a class="btn2" href="{{ url_for('m_rrhh') }}">RRHH{% if u.role == 'user' %} / Mis datos{% endif %}</a>
 
+        {% if is_manager %}
+          <a class="btn2" href="{{ url_for('m_consumptions_admin') }}">Aprobar consumos{% if cons_pending %} ({{ cons_pending }} pendientes){% endif %}</a>
+        {% endif %}
         {% if u.role == 'admin' %}
           <a class="btn2" href="{{ url_for('m_adv_admin') }}">[Admin] Aprobar / Rechazar adelantos{% if pending %} ({{ pending }} pendientes){% endif %}</a>
+        {% endif %}
+        {% if is_manager %}
           <button class="btn2" type="button" id="push-btn" style="display:none;">Activar avisos en este celular</button>
           <button class="btn2" type="button" id="push-test" style="display:none;">Enviar aviso de prueba</button>
           <div class="muted" id="push-msg"></div>
@@ -1113,6 +1145,23 @@ register_rrhh_routes(
     AttendanceConsumption=AttendanceConsumption,
     MOBILE_BASE_CSS=MOBILE_BASE_CSS,
 )
+
+register_consumption_routes(
+    app,
+    db=db,
+    mobile_login_required=mobile_login_required,
+    mobile_current_user=mobile_current_user,
+    render_template_string=render_template_string,
+    request=request,
+    redirect=redirect,
+    url_for=url_for,
+    attendance_service=attendance_service,
+    Attendance=Attendance,
+    AttendanceConsumption=AttendanceConsumption,
+    MOBILE_BASE_CSS=MOBILE_BASE_CSS,
+    max_consumos=MAX_CONSUMOS,
+)
+register_role_context(app)
 
 register_attendance_quick_routes(
     app,

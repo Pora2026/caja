@@ -1,9 +1,27 @@
 """Rutas del aviso push: service worker, clave publica y alta del celular."""
 from __future__ import annotations
 
-from flask import Response, abort, jsonify
+import json
 
-from services.push_service import get_keys, push_to_admins, save_subscription
+from flask import Response, abort, jsonify, redirect
+
+M_MANIFEST = json.dumps({
+    "id": "/m/menu",
+    "name": "PORA Mobile",
+    "short_name": "PORA",
+    "start_url": "/m/menu",
+    "scope": "/m/",
+    "display": "standalone",
+    "background_color": "#0f0f14",
+    "theme_color": "#0f0f14",
+    "icons": [
+        {"src": "/static/m-icon-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any"},
+        {"src": "/static/m-icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any"},
+    ],
+}, ensure_ascii=False)
+
+from services.push_service import get_keys, push_to_users, save_subscription
+from services.roles import can_manage_attendance
 
 SW_JS = """
 self.addEventListener('install', function () { self.skipWaiting(); });
@@ -36,10 +54,21 @@ def register_push_routes(app, *, mobile_login_required, mobile_current_user, req
     def m_sw():
         return Response(SW_JS, mimetype="application/javascript", headers={"Cache-Control": "no-cache"})
 
+    @app.route("/m/manifest.webmanifest")
+    def m_manifest():
+        """Manifiesto de la app del celular: permite 'Instalar' PORA Mobile."""
+        return Response(M_MANIFEST, mimetype="application/manifest+json",
+                        headers={"Cache-Control": "no-cache"})
+
+    @app.route("/app")
+    def m_app_shortcut():
+        """Link corto para compartir con los colaboradores."""
+        return redirect("/m/menu")
+
     @app.route("/m/push/key")
     @mobile_login_required
     def m_push_key():
-        if mobile_current_user().role != "admin":
+        if not can_manage_attendance(mobile_current_user()):
             abort(403)
         return jsonify({"key": get_keys()[1]})
 
@@ -47,7 +76,7 @@ def register_push_routes(app, *, mobile_login_required, mobile_current_user, req
     @mobile_login_required
     def m_push_subscribe():
         u = mobile_current_user()
-        if u.role != "admin":
+        if not can_manage_attendance(u):
             abort(403)
         try:
             save_subscription(u.id, request.get_json(silent=True) or {})
@@ -58,7 +87,7 @@ def register_push_routes(app, *, mobile_login_required, mobile_current_user, req
     @app.route("/m/push/test", methods=["POST"])
     @mobile_login_required
     def m_push_test():
-        if mobile_current_user().role != "admin":
+        if not can_manage_attendance(mobile_current_user()):
             abort(403)
-        push_to_admins("Prueba de aviso", "Los avisos de PORA funcionan en este celular.", "/m/menu")
+        push_to_users([mobile_current_user().id], "Prueba de aviso", "Los avisos de PORA funcionan en este celular.", "/m/menu")
         return jsonify({"ok": True})
