@@ -535,7 +535,7 @@ ASISTENCIA_HTML = """
   <!-- Botón por defecto: Enter guarda sin abrir el detalle de nadie. -->
   <button type="submit" style="position:absolute;left:-9999px;" tabindex="-1" aria-hidden="true">Guardar</button>
 
-  <div class="entry-legend">Entrada: en gris el horario, al lado la hora real. 📱 QR · 🔢 PIN · ✍️ a mano · abajo, el primer ingreso del día (💻 PC, 📲 app)</div>
+  <div class="entry-legend">Entrada: en gris el horario, al lado la hora real. 📱 QR · 🔢 PIN · ✍️ a mano · abajo, cuándo abrió el programa (💻 PC, 📲 app)</div>
   <table class="attendance-table">
     <tr>
       <th>Empleado</th>
@@ -568,7 +568,7 @@ ASISTENCIA_HTML = """
           {% if r.chip %}<span class="chip {{r.chip_class}}">{{r.chip}}</span>{% elif r.novelty %}<div class="muted">{{r.novelty}}</div>{% endif %}
         </td>
         <td class="turn-cell">Manana</td>
-        <td class="entry-cell">{% if r.mi_src %}<span class="plan" title="Horario">{{r.mi_plan}}</span>{% endif %}<input class="w-time {{'preset' if r.mi_preset else ''}}" type="time" name="{{r.key}}_mi" value="{{r.morning_in}}" {% if r.lock_times %}readonly{% endif %}>{% if r.mi_src %}<span class="src" title="{{r.mi_src.title}}">{{r.mi_src.icon}}</span>{% endif %}{% if r.first_access %}<span class="acc" title="Primer ingreso al programa hoy">ingresó {{r.first_access}}</span>{% endif %}</td>
+        <td class="entry-cell">{% if r.mi_src %}<span class="plan" title="Horario">{{r.mi_plan}}</span>{% endif %}<input class="w-time {{'preset' if r.mi_preset else ''}}" type="time" name="{{r.key}}_mi" value="{{r.morning_in}}" {% if r.lock_times %}readonly{% endif %}>{% if r.mi_src %}<span class="src" title="{{r.mi_src.title}}">{{r.mi_src.icon}}</span>{% endif %}{% if r.first_access %}<span class="acc" title="Primera vez que abrió el programa hoy. No es la marca de entrada.">abrió {{r.first_access}}</span>{% endif %}</td>
         <td class="{{ 'tardy-late' if r.morning_issues else 'tardy-ok' }}">
           {% if r.morning_issues %}
             {% for issue in r.morning_issues %}<div>{{issue}}</div>{% endfor %}
@@ -587,7 +587,7 @@ ASISTENCIA_HTML = """
       </tr>
       <tr class="subrow {% if r.is_vac %}vac-row{% elif r.has_warning %}warn-row{% endif %}">
         <td class="turn-cell">Tarde</td>
-        <td class="entry-cell">{% if r.ai_src %}<span class="plan" title="Horario">{{r.ai_plan}}</span>{% endif %}<input class="w-time {{'preset' if r.ai_preset else ''}}" type="time" name="{{r.key}}_ai" value="{{r.afternoon_in}}" {% if r.lock_times %}readonly{% endif %}>{% if r.ai_src %}<span class="src" title="{{r.ai_src.title}}">{{r.ai_src.icon}}</span>{% endif %}{% if r.first_access %}<span class="acc" title="Primer ingreso al programa hoy">ingresó {{r.first_access}}</span>{% endif %}</td>
+        <td class="entry-cell">{% if r.ai_src %}<span class="plan" title="Horario">{{r.ai_plan}}</span>{% endif %}<input class="w-time {{'preset' if r.ai_preset else ''}}" type="time" name="{{r.key}}_ai" value="{{r.afternoon_in}}" {% if r.lock_times %}readonly{% endif %}>{% if r.ai_src %}<span class="src" title="{{r.ai_src.title}}">{{r.ai_src.icon}}</span>{% endif %}{% if r.first_access %}<span class="acc" title="Primera vez que abrió el programa hoy. No es la marca de entrada.">abrió {{r.first_access}}</span>{% endif %}</td>
         <td class="{{ 'tardy-late' if r.afternoon_issues else 'tardy-ok' }}">
           {% if r.afternoon_issues %}
             {% for issue in r.afternoon_issues %}<div>{{issue}}</div>{% endfor %}
@@ -610,7 +610,7 @@ ASISTENCIA_HTML = """
         </td>
 
         {% if r.single_period == 'morning' %}
-          <td class="entry-cell">{% if r.mi_src %}<span class="plan" title="Horario">{{r.mi_plan}}</span>{% endif %}<input class="w-time {{'preset' if r.mi_preset else ''}}" type="time" name="{{r.key}}_mi" value="{{r.morning_in}}" {% if r.lock_times %}readonly{% endif %}>{% if r.mi_src %}<span class="src" title="{{r.mi_src.title}}">{{r.mi_src.icon}}</span>{% endif %}{% if r.first_access %}<span class="acc" title="Primer ingreso al programa hoy">ingresó {{r.first_access}}</span>{% endif %}</td>
+          <td class="entry-cell">{% if r.mi_src %}<span class="plan" title="Horario">{{r.mi_plan}}</span>{% endif %}<input class="w-time {{'preset' if r.mi_preset else ''}}" type="time" name="{{r.key}}_mi" value="{{r.morning_in}}" {% if r.lock_times %}readonly{% endif %}>{% if r.mi_src %}<span class="src" title="{{r.mi_src.title}}">{{r.mi_src.icon}}</span>{% endif %}{% if r.first_access %}<span class="acc" title="Primera vez que abrió el programa hoy. No es la marca de entrada.">abrió {{r.first_access}}</span>{% endif %}</td>
           <td class="{{ 'tardy-late' if r.morning_issues else 'tardy-ok' }}">
             {% if r.morning_issues %}
               {% for issue in r.morning_issues %}<div>{{issue}}</div>{% endfor %}
@@ -622,7 +622,7 @@ ASISTENCIA_HTML = """
         {% else %}
           <input type="hidden" name="{{r.key}}_mi" value="">
           <input type="hidden" name="{{r.key}}_mo" value="">
-          <td class="entry-cell">{% if r.ai_src %}<span class="plan" title="Horario">{{r.ai_plan}}</span>{% endif %}<input class="w-time {{'preset' if r.ai_preset else ''}}" type="time" name="{{r.key}}_ai" value="{{r.afternoon_in}}" {% if r.lock_times %}readonly{% endif %}>{% if r.ai_src %}<span class="src" title="{{r.ai_src.title}}">{{r.ai_src.icon}}</span>{% endif %}{% if r.first_access %}<span class="acc" title="Primer ingreso al programa hoy">ingresó {{r.first_access}}</span>{% endif %}</td>
+          <td class="entry-cell">{% if r.ai_src %}<span class="plan" title="Horario">{{r.ai_plan}}</span>{% endif %}<input class="w-time {{'preset' if r.ai_preset else ''}}" type="time" name="{{r.key}}_ai" value="{{r.afternoon_in}}" {% if r.lock_times %}readonly{% endif %}>{% if r.ai_src %}<span class="src" title="{{r.ai_src.title}}">{{r.ai_src.icon}}</span>{% endif %}{% if r.first_access %}<span class="acc" title="Primera vez que abrió el programa hoy. No es la marca de entrada.">abrió {{r.first_access}}</span>{% endif %}</td>
           <td class="{{ 'tardy-late' if r.afternoon_issues else 'tardy-ok' }}">
             {% if r.afternoon_issues %}
               {% for issue in r.afternoon_issues %}<div>{{issue}}</div>{% endfor %}
@@ -911,7 +911,7 @@ def _entry_source(mark, real, planned, preset):
         return {'icon': '✍️', 'title': f'Cargado a mano. La marca decía {marked}'}
     if real != (planned or '').strip():
         return {'icon': '✍️', 'title': 'Cargado a mano'}
-    return {'icon': '➖', 'title': 'Sin marca: es la hora del horario'}
+    return None
 
 
 def register_attendance_routes(
