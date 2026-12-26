@@ -1201,6 +1201,10 @@ register_pos_routes(app, login_required=login_required, current_user=current_use
 register_pos_mobile_routes(app, mobile_login_required=mobile_login_required, mobile_current_user=mobile_current_user,
                            MOBILE_BASE_CSS=MOBILE_BASE_CSS)
 
+from routes.access_routes import register_access_routes  # noqa: E402
+register_access_routes(app, current_user=current_user, mobile_current_user=mobile_current_user,
+                       AttendanceMark=AttendanceMark, BASE_CSS=BASE_CSS, url_for=url_for)
+
 register_attendance_quick_routes(
     app,
     db=db,
