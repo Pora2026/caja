@@ -250,6 +250,8 @@ def register_core_routes(
                 err = "Contrasena incorrecta."
             else:
                 session["user_id"] = user.id
+                from routes.access_routes import log_access
+                log_access(user, "PC", "LOGIN")
                 destination = request.args.get("next") or url_for("home")
                 return redirect(destination)
 

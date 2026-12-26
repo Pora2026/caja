@@ -109,6 +109,8 @@ def register_mobile_routes(
                         backup_caja_local_y_drive()
 
                         session[MOBILE_SESSION_KEY] = u.id
+                        from routes.access_routes import log_access
+                        log_access(u, "APP", "LOGIN")
                         session.pop("m_fail", None)
                         session.pop("m_lock_until", None)
                         return redirect(url_for("m_menu"))
