@@ -890,6 +890,7 @@ window.addEventListener("load", () => {
 
 
 _MARK_SOURCES = {
+    'QR': ('📱', 'Marcó con QR'),
     'MOBILE': ('📱', 'Marcó con QR'),
     'PC_PIN': ('🔢', 'Marcó con PIN'),
 }
