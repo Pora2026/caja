@@ -121,7 +121,7 @@ POS_HTML = r"""
   <div>
     <h2 style="margin:0;">Ventas · {{ today_txt }}</h2>
     <a href="{{ url_for('home') }}">&larr; Volver al panel</a>
-    {% if manager %} · <a href="{{ url_for('pos_products') }}">Productos y precios</a> · <a href="{{ url_for('pos_labels') }}">Etiquetas</a> · <a href="{{ url_for('pos_stock') }}">Producción (stock)</a>{% endif %}
+    {% if manager %} · <a href="{{ url_for('pos_products') }}">Productos y precios</a> · <a href="{{ url_for('pos_labels') }}">Etiquetas</a> · <a href="{{ url_for('pos_stock') }}">Producción (stock)</a> · <a href="{{ url_for('pos_waste') }}">Merma</a> · <a href="{{ url_for('pos_count') }}">Conteo de stock</a>{% endif %}
   </div>
 </div>
 

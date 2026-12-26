@@ -53,6 +53,7 @@ from routes.rrhh_mobile_routes import register_rrhh_routes
 from routes.push_routes import register_push_routes
 from routes.consumption_mobile_routes import register_consumption_routes
 from routes.pos_routes import register_pos_mobile_routes, register_pos_routes
+from routes.production_routes import register_production_mobile_routes, register_production_routes
 from services.roles import register_role_context
 from routes.caja_routes import register_caja_routes
 from routes.wholesale_routes import register_wholesale_routes
@@ -773,73 +774,150 @@ M_LOGIN_HTML = """
 M_MENU_HTML = """
 <!doctype html>
 <html lang="es">
-<head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>PORA Mobile</title>
+<head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover"><title>PORA Mobile</title>
 """ + MOBILE_BASE_CSS + """
+<style>
+  .wrap{padding-bottom:90px;}
+  .hd{display:flex;justify-content:space-between;align-items:center;gap:8px;}
+  .tab{display:none;} .tab.on{display:block;}
+  .sec{font-size:11px;font-weight:800;letter-spacing:.04em;color:rgba(255,255,255,.55);margin:16px 2px 8px;text-transform:uppercase;}
+  .tiles{display:grid;grid-template-columns:1fr 1fr;gap:10px;}
+  .tile{display:block;position:relative;border-radius:18px;padding:14px 10px;min-height:78px;box-sizing:border-box;text-align:center;
+        background:#181824;color:#fff;text-decoration:none;border:1px solid rgba(255,255,255,.10);border-top:4px solid var(--k,#5a2ca0);
+        font-weight:700;font-size:14px;cursor:pointer;font-family:inherit;width:100%;}
+  .tile:active{transform:scale(.98);}
+  .tile i{font-style:normal;font-size:26px;display:block;margin-bottom:4px;}
+  .tile small{display:block;font-weight:500;font-size:11px;color:rgba(255,255,255,.6);margin-top:3px;}
+  .tile.wide{grid-column:1/3;}
+  .tile .badge{position:absolute;top:8px;right:8px;background:#dc2626;color:#fff;border-radius:999px;font-size:11px;padding:2px 7px;}
+  .todo{display:flex;align-items:center;gap:10px;padding:12px;border-radius:14px;background:#181824;border:1px solid rgba(255,255,255,.10);
+        color:#fff;text-decoration:none;margin-bottom:8px;font-size:14px;}
+  .todo i{font-style:normal;font-size:20px;} .todo.ok{opacity:.6;} .todo.warn{border-color:#d9822b;}
+  .todo small{display:block;color:rgba(255,255,255,.6);font-size:11px;}
+  nav.bar{position:fixed;left:0;right:0;bottom:0;z-index:40;display:grid;grid-auto-flow:column;grid-auto-columns:1fr;
+          background:#0f0f14;border-top:1px solid rgba(255,255,255,.12);padding-bottom:env(safe-area-inset-bottom);}
+  nav.bar a{padding:9px 0 8px;text-align:center;font-size:11px;color:rgba(255,255,255,.6);text-decoration:none;}
+  nav.bar a i{font-style:normal;font-size:20px;display:block;}
+  nav.bar a.on{color:#fff;font-weight:800;background:rgba(90,44,160,.35);}
+  #install-app{bottom:80px;}
+</style>
 </head>
 <body>
   <div class="wrap">
-    <div class="card">
-      <div class="title">PORA Mobile</div>
-      <div class="sub">Hola, <b>{{u.username}}</b> <span class="pill">{{ role_txt or u.role }}</span></div>
+    <div class="hd">
+      <div><div class="title" id="tab-title">PORA</div>
+      <div class="sub">Hola, <b>{{u.username}}</b> <span class="pill">{{ role_txt or u.role }}</span></div></div>
+    </div>
 
-      <div class="grid" style="margin-top:10px;">
-        {% if u.role == 'user' %}
-          <a class="btn" href="{{ url_for('m_attendance') }}">Marcar asistencia</a>
-          <a class="btn2" href="{{ url_for('m_my_hours') }}">Mis horas de la semana</a>
-          <a class="btn2" href="{{ url_for('m_my_fortnight') }}">Mi quincena</a>
-        {% endif %}
-        {% if u.role == 'user' %}
-          <a class="btn2" href="{{ url_for('m_consumptions') }}">Cargar consumo</a>
-        {% endif %}
-        {% if show_stock %}
-          <a class="btn2" href="{{ url_for('m_stock') }}">Cargar producción (stock)</a>
-        {% endif %}
-        <details id="install-help" class="muted" style="display:none;border:1px dashed rgba(255,255,255,.25);border-radius:14px;padding:10px 12px;">
-          <summary style="cursor:pointer;font-size:14px;color:#fff;">📲 Instalar PORA en este celular</summary>
-          <ol id="help-android" style="margin:8px 0 0 18px;padding:0;line-height:1.5;">
-            <li>Tocá los 3 puntos ⋮ de Chrome, arriba a la derecha.</li>
-            <li>Tocá <b>Instalar app</b> o <b>Agregar a la pantalla principal</b>.</li>
-            <li>Si dice <b>Abrir app</b>, ya está instalada: buscá el ícono PORA.</li>
-          </ol>
-          <ol id="help-ios" style="display:none;margin:8px 0 0 18px;padding:0;line-height:1.5;">
-            <li>Abrí esta página en <b>Safari</b> (no en Chrome).</li>
-            <li>Tocá el botón <b>Compartir</b> (el cuadrado con la flecha hacia arriba).</li>
-            <li>Bajá y tocá <b>Agregar a pantalla de inicio</b>, después <b>Agregar</b>.</li>
-            <li>Abrí PORA desde ese ícono. Los avisos solo andan así.</li>
-          </ol>
-        </details>
-        <script>
-        setTimeout(function(){
-          var standalone = window.matchMedia('(display-mode: standalone)').matches || navigator.standalone;
-          if(!standalone && !document.getElementById('install-app')){
-            var h=document.getElementById('install-help'); if(h){h.style.display='block';}
-            if(/iPhone|iPad|iPod/.test(navigator.userAgent)){
-              document.getElementById('help-android').style.display='none';
-              document.getElementById('help-ios').style.display='block';
-            }
-          }
-        }, 2500);
-        </script>
-        <a class="btn" href="{{ url_for('m_adv_new') }}">$ Solicitar adelanto</a>
-        <a class="btn2" href="{{ url_for(\'m_adv_history\') }}">[Historial] Historial de adelantos</a>
-        <a class="btn2" href="{{ url_for('m_rrhh') }}">RRHH{% if u.role == 'user' %} / Mis datos{% endif %}</a>
+    {# ---------------- INICIO ---------------- #}
+    <section class="tab" id="t-inicio" data-title="🏠 Inicio">
+      {% if u.role == 'user' %}
+        <div class="sec">Hoy</div>
+        <div class="tiles"><a class="tile wide" style="--k:#16a34a" href="{{ url_for('m_attendance') }}"><i>📱</i>Marcar asistencia<small>entrada y salida</small></a></div>
+      {% endif %}
+      <div class="sec">Pendiente</div>
+      {% if show_stock and st %}
+        <a class="todo {{ 'ok' if st.production else '' }}" href="{{ url_for('m_stock') }}"><i>{{ '✅' if st.production else '➕' }}</i>
+          <div>Producción de hoy<small>{% if st.production %}{{ st.production }} carga(s){% else %}todavía no se cargó nada{% endif %}</small></div></a>
+        <a class="todo ok" href="{{ url_for('m_waste') }}"><i>🔥</i>
+          <div>Merma de hoy<small>{% if st.waste %}{{ st.waste }} carga(s){% else %}sin merma: cargá solo si hubo{% endif %}</small></div></a>
+        <a class="todo {{ 'ok' if st.count_done else 'warn' }}" href="{{ url_for('m_count') }}"><i>{{ '✅' if st.count_done else '📦' }}</i>
+          <div>Conteo semanal<small>{% if st.count_done %}listo esta semana{% else %}faltan {{ st.count_missing }} insumo(s), hasta el {{ st.week_end }}{% endif %}</small></div></a>
+      {% endif %}
+      {% if is_manager and cons_pending %}
+        <a class="todo warn" href="{{ url_for('m_consumptions_admin') }}"><i>🍽️</i><div>Consumos para aprobar<small>{{ cons_pending }} pendiente(s)</small></div></a>
+      {% endif %}
+      {% if u.role == 'admin' and pending %}
+        <a class="todo warn" href="{{ url_for('m_adv_admin') }}"><i>💸</i><div>Adelantos para aprobar<small>{{ pending }} pendiente(s)</small></div></a>
+      {% endif %}
+      {% if not show_stock and not (is_manager and cons_pending) and not (u.role == 'admin' and pending) %}
+        <div class="muted">Nada pendiente. 👌</div>
+      {% endif %}
 
+      <details id="install-help" class="muted" style="display:none;margin-top:14px;border:1px dashed rgba(255,255,255,.25);border-radius:14px;padding:10px 12px;">
+        <summary style="cursor:pointer;font-size:14px;color:#fff;">📲 Instalar PORA en este celular</summary>
+        <ol id="help-android" style="margin:8px 0 0 18px;padding:0;line-height:1.5;">
+          <li>Tocá los 3 puntos ⋮ de Chrome, arriba a la derecha.</li>
+          <li>Tocá <b>Instalar app</b> o <b>Agregar a la pantalla principal</b>.</li>
+          <li>Si dice <b>Abrir app</b>, ya está instalada: buscá el ícono PORA.</li>
+        </ol>
+        <ol id="help-ios" style="display:none;margin:8px 0 0 18px;padding:0;line-height:1.5;">
+          <li>Abrí esta página en <b>Safari</b> (no en Chrome).</li>
+          <li>Tocá el botón <b>Compartir</b> (el cuadrado con la flecha hacia arriba).</li>
+          <li>Bajá y tocá <b>Agregar a pantalla de inicio</b>, después <b>Agregar</b>.</li>
+          <li>Abrí PORA desde ese ícono. Los avisos solo andan así.</li>
+        </ol>
+      </details>
+    </section>
+
+    {# ---------------- PRODUCCIÓN ---------------- #}
+    {% if show_stock %}
+    <section class="tab" id="t-produccion" data-title="🥖 Producción">
+      <div class="sec">Mientras trabajás</div>
+      <div class="tiles"><a class="tile wide" style="--k:#d9822b" href="{{ url_for('m_stock') }}"><i>➕</i>Cargar producción<small>kilos, unidades o docenas</small></a></div>
+      <div class="sec">Al cierre del turno</div>
+      <div class="tiles">
+        <a class="tile" style="--k:#d9822b" href="{{ url_for('m_waste', p='HORNO') }}"><i>🔥</i>Merma horno<small>quemado, roto</small></a>
+        <a class="tile" style="--k:#d9822b" href="{{ url_for('m_waste', p='MOSTRADOR') }}"><i>🧺</i>Merma mostrador<small>no vendido, vencido</small></a>
+      </div>
+      <div class="sec">Una vez por semana</div>
+      <div class="tiles"><a class="tile wide" style="--k:#d9822b" href="{{ url_for('m_count') }}"><i>📦</i>Conteo de stock<small>{{ supplies_txt }}</small></a></div>
+    </section>
+    {% endif %}
+
+    {# ---------------- YO ---------------- #}
+    <section class="tab" id="t-yo" data-title="👤 Yo">
+      {% if u.role == 'user' %}
+      <div class="sec">Mi trabajo</div>
+      <div class="tiles">
+        <a class="tile" style="--k:#8b5cf6" href="{{ url_for('m_my_hours') }}"><i>⏱️</i>Mis horas<small>de la semana</small></a>
+        <a class="tile" style="--k:#8b5cf6" href="{{ url_for('m_attendance') }}"><i>📱</i>Marcar<small>asistencia</small></a>
+      </div>
+      {% endif %}
+      <div class="sec">Mi plata</div>
+      <div class="tiles">
+        {% if u.role == 'user' %}
+        <a class="tile" style="--k:#8b5cf6" href="{{ url_for('m_my_fortnight') }}"><i>💵</i>Mi quincena<small>horas y neto</small></a>
+        <a class="tile" style="--k:#8b5cf6" href="{{ url_for('m_my_payslip') }}"><i>📄</i>Mi recibo<small>PDF</small></a>
+        <a class="tile" style="--k:#8b5cf6" href="{{ url_for('m_consumptions') }}"><i>🍽️</i>Cargar consumo<small>a cuenta</small></a>
+        {% endif %}
+        <a class="tile" style="--k:#8b5cf6" href="{{ url_for('m_adv_new') }}"><i>💸</i>Pedir adelanto</a>
+        <a class="tile" style="--k:#8b5cf6" href="{{ url_for('m_adv_history') }}"><i>🗂️</i>Mis adelantos<small>historial</small></a>
+      </div>
+      <div class="sec">RRHH</div>
+      <div class="tiles">
+        <a class="tile wide" style="--k:#8b5cf6" href="{{ url_for('m_rrhh') }}"><i>🪪</i>RRHH{% if u.role == 'user' %} / Mis datos{% endif %}<small>datos, vacaciones y licencias</small></a>
+      </div>
+      <form method="post" action="{{ url_for('m_logout') }}" style="margin-top:18px;">
+        <button class="btn2" type="submit">Cerrar sesión</button>
+      </form>
+    </section>
+
+    {# ---------------- SUPERVISOR ---------------- #}
+    {% if is_manager or u.role == 'admin' %}
+    <section class="tab" id="t-super" data-title="⭐ Supervisor">
+      <div class="sec">Para aprobar</div>
+      <div class="tiles">
         {% if is_manager %}
-          <a class="btn2" href="{{ url_for('m_consumptions_admin') }}">Aprobar consumos{% if cons_pending %} ({{ cons_pending }} pendientes){% endif %}</a>
+        <a class="tile" style="--k:#db2777" href="{{ url_for('m_consumptions_admin') }}"><i>✅</i>Consumos{% if cons_pending %}<span class="badge">{{ cons_pending }}</span>{% endif %}<small>{{ cons_pending or 'sin' }} pendiente(s)</small></a>
         {% endif %}
         {% if u.role == 'admin' %}
-          <a class="btn2" href="{{ url_for('m_adv_admin') }}">[Admin] Aprobar / Rechazar adelantos{% if pending %} ({{ pending }} pendientes){% endif %}</a>
+        <a class="tile" style="--k:#db2777" href="{{ url_for('m_adv_admin') }}"><i>💸</i>Adelantos{% if pending %}<span class="badge">{{ pending }}</span>{% endif %}<small>{{ pending or 'sin' }} pendiente(s)</small></a>
         {% endif %}
-        {% if is_manager %}
-          <button class="btn2" type="button" id="push-btn" style="display:none;">Activar avisos en este celular</button>
-          <button class="btn2" type="button" id="push-test" style="display:none;">Enviar aviso de prueba</button>
-          <div class="muted" id="push-msg"></div>
-          <script>
+      </div>
+      {% if is_manager %}
+      <div class="sec">Avisos en este celular</div>
+      <div class="grid">
+        <button class="btn2" type="button" id="push-btn" style="display:none;">Activar avisos en este celular</button>
+        <button class="btn2" type="button" id="push-test" style="display:none;">Enviar aviso de prueba</button>
+        <div class="muted" id="push-msg"></div>
+      </div>
+      <script>
 (function(){
  var btn=document.getElementById('push-btn'),tst=document.getElementById('push-test'),msg=document.getElementById('push-msg');
  if(!btn||!('serviceWorker' in navigator)||!('PushManager' in window)){
   if(msg && /iPhone|iPad|iPod/.test(navigator.userAgent)){
-   msg.textContent='En iPhone, los avisos se activan desde la app: instalá PORA con Safari (ver arriba) y abrila desde el ícono.';
+   msg.textContent='En iPhone, los avisos se activan desde la app: instalá PORA con Safari (ver Inicio) y abrila desde el ícono.';
   }
   return;
  }
@@ -861,17 +939,41 @@ M_MENU_HTML = """
   tst.onclick=function(){say('Enviando...');fetch('/m/push/test',{method:'POST',credentials:'same-origin'}).then(function(r){return r.json();}).then(function(j){say(j.msg||(j.ok?'Prueba enviada.':'No se pudo enviar.'));}).catch(function(e){say('Error: '+e.message);});};
  });
 })();
-          </script>
-        {% endif %}
-
-        <form method="post" action="{{ url_for('m_logout') }}">
-          <button class="btn2" type="submit">Cerrar sesion</button>
-        </form>
-      </div>
-
-
-    </div>
+      </script>
+      {% endif %}
+    </section>
+    {% endif %}
   </div>
+
+  <nav class="bar" id="bar">
+    <a href="#inicio" data-t="inicio"><i>🏠</i>Inicio</a>
+    {% if show_stock %}<a href="#produccion" data-t="produccion"><i>🥖</i>Producción</a>{% endif %}
+    <a href="#yo" data-t="yo"><i>👤</i>Yo</a>
+    {% if is_manager or u.role == 'admin' %}<a href="#super" data-t="super"><i>⭐</i>Supervisor{% if (cons_pending or 0) + (pending or 0) %} 🔴{% endif %}</a>{% endif %}
+  </nav>
+  <script>
+  (function(){
+    function show(){
+      var t=(location.hash||'#inicio').slice(1), s=document.getElementById('t-'+t);
+      if(!s){t='inicio'; s=document.getElementById('t-inicio');}
+      document.querySelectorAll('.tab').forEach(function(e){e.classList.toggle('on', e===s);});
+      document.querySelectorAll('#bar a').forEach(function(a){a.classList.toggle('on', a.dataset.t===t);});
+      document.getElementById('tab-title').textContent=s.dataset.title;
+      window.scrollTo(0,0);
+    }
+    window.addEventListener('hashchange', show); show();
+    setTimeout(function(){
+      var standalone = window.matchMedia('(display-mode: standalone)').matches || navigator.standalone;
+      if(!standalone && !document.getElementById('install-app')){
+        var h=document.getElementById('install-help'); if(h){h.style.display='block';}
+        if(/iPhone|iPad|iPod/.test(navigator.userAgent)){
+          document.getElementById('help-android').style.display='none';
+          document.getElementById('help-ios').style.display='block';
+        }
+      }
+    }, 2500);
+  })();
+  </script>
 </body>
 </html>
 """
@@ -1200,6 +1302,9 @@ register_role_context(app)
 register_pos_routes(app, login_required=login_required, current_user=current_user, BASE_CSS=BASE_CSS)
 register_pos_mobile_routes(app, mobile_login_required=mobile_login_required, mobile_current_user=mobile_current_user,
                            MOBILE_BASE_CSS=MOBILE_BASE_CSS)
+register_production_routes(app, login_required=login_required, current_user=current_user, BASE_CSS=BASE_CSS)
+register_production_mobile_routes(app, mobile_login_required=mobile_login_required, mobile_current_user=mobile_current_user,
+                                  MOBILE_BASE_CSS=MOBILE_BASE_CSS)
 
 from routes.access_routes import register_access_routes  # noqa: E402
 register_access_routes(app, current_user=current_user, mobile_current_user=mobile_current_user,

@@ -85,6 +85,9 @@ class ModelExtractionTests(unittest.TestCase):
             "caja_sync_outbox",
             "pos_category",
             "pos_image",
+            "waste_entry",
+            "supply",
+            "supply_count",
         }
         with self.app.app_context():
             db.create_all()
