@@ -908,7 +908,7 @@ def _entry_source(mark, real, planned, preset):
         return {'icon': '✍️', 'title': f'Cargado a mano. La marca decía {marked}'}
     if real != (planned or '').strip():
         return {'icon': '✍️', 'title': 'Cargado a mano'}
-    return None
+    return {'icon': '➖', 'title': 'Sin marca: es la hora del horario'}
 
 
 def register_attendance_routes(
