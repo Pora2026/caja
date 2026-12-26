@@ -855,6 +855,12 @@ class AttendanceCoreService:
             data["source"] = "GUARDADO"
             return data
 
+        if d.weekday() == 5:
+            # Sábado sin cargar: siempre medio día (mañana o tarde).
+            out = dict(self.weekly_saturday_draft(user, d))
+            out.pop("shift", None)
+            return out
+
         previous = self.weekly_schedule_for_user_day(
             user.id,
             d - timedelta(days=7),
