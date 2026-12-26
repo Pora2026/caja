@@ -120,6 +120,10 @@ class AttendanceCoreServiceTests(unittest.TestCase):
         calc = self.service.compute_work_minutes_and_flags(self.row(day=self.V2_DAY, mi="07:40"))
         self.assertEqual(calc["payable_min"], 550)
 
+    def test_v2_early_arrival_does_not_ask_to_justify(self):
+        calc = self.service.compute_work_minutes_and_flags(self.row(day=self.V2_DAY, mi="07:54"))
+        self.assertFalse([w for w in calc["warnings"] if w.startswith("! Horas extra")])
+
     def test_v2_tardiness_counts_from_eight(self):
         calc = self.service.compute_work_minutes_and_flags(self.row(day=self.V2_DAY, mi="08:03"))
         self.assertEqual(calc["tardy_min"], 3)
