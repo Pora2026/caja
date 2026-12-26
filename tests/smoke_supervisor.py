@@ -46,9 +46,9 @@ for url, emp_ok in (("/asistencia", True), ("/asistencia/semana", True), ("/asis
     assert rs.status_code == 200, url
     assert (re_.status_code == 200) == emp_ok, url
 det = e.get(f"/asistencia/detalle?d={today}&employee={emp_name}").get_data(as_text=True)
-assert "Cambiar el horario de este" not in det
+assert "Cambiar el horario estipulado de este" not in det
 assert "Horarios semanales" not in e.get("/asistencia").get_data(as_text=True)
-assert "Cambiar el horario de este" in s.get(f"/asistencia/detalle?d={today}&employee={emp_name}").get_data(as_text=True)
+assert "Cambiar el horario estipulado de este" in s.get(f"/asistencia/detalle?d={today}&employee={emp_name}").get_data(as_text=True)
 assert e.post("/asistencia/horario-dia", data={"d": today, "employee": emp_name, "i1": "09:00", "o1": "18:00",
                                                "reason": "x"}).status_code in (302, 403)
 assert "supervisor" in s.get("/").get_data(as_text=True)
@@ -83,7 +83,7 @@ assert "Cargar consumo" in me.get("/m/menu").get_data(as_text=True)
 r = me.post("/m/consumos", data={"item_pick": "Almuerzo", "item_other": "", "amount": "2500", "day": today})
 assert "Enviado" in r.get_data(as_text=True)
 assert me.get("/m/consumos/aprobar").status_code == 403
-assert "1 pendientes" in ms.get("/m/menu").get_data(as_text=True)
+assert "1 pendiente(s)" in ms.get("/m/menu").get_data(as_text=True)
 with app.app_context():
     from models.attendance import ConsumptionRequest
     rid = ConsumptionRequest.query.first().id

@@ -138,8 +138,27 @@ def register_mobile_routes(
                 cons_pending = 0
         from services.pos_service import can_use_pos
 
+        show_stock = can_use_pos(u)
+        st = None
+        supplies_txt = ""
+        if show_stock:
+            try:
+                from models.production import Supply
+                from services.attendance_quick_service import local_today
+                from services.production_service import today_status
+
+                st = today_status(local_today())
+                names = [s.name.lower() for s in Supply.query.filter_by(is_active=True)
+                         .order_by(Supply.sort.asc()).limit(3).all()]
+                supplies_txt = ", ".join(names)
+            except Exception:  # noqa: BLE001
+                from extensions import db
+
+                db.session.rollback()
+                st = None
         return render_template_string(M_MENU_HTML, u=u, pending=pending, role_txt=role_label(u),
-                                      is_manager=is_manager, cons_pending=cons_pending, show_stock=can_use_pos(u))
+                                      is_manager=is_manager, cons_pending=cons_pending, show_stock=show_stock,
+                                      st=st, supplies_txt=supplies_txt)
 
     @app.route("/m/logout", methods=["POST"])
     def m_logout():
