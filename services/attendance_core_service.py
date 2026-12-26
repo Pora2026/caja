@@ -1156,12 +1156,14 @@ class AttendanceCoreService:
             return {'total_worked_min': 0, 'payable_min': jornada_min, 'tardy_min': 0, 'rp_unpaid_min': 0, 'sick_unpaid_min': 0, 'compensation_min': 0, 'warnings': [a.novelty], 'group': g, 'exp': exp}
         if use_morning and (a.morning_in or a.morning_out):
             mi = a.morning_in or exp.get('morning_in')
+            mi = self._effective_in(mi, exp.get('morning_in'), d)
             mo = a.morning_out or exp.get('morning_out')
             mm = self.diff_minutes(mi, mo) if mi and mo else None
         else:
             mm = 0
         if use_afternoon and (a.afternoon_in or a.afternoon_out):
             ai = a.afternoon_in or exp.get('afternoon_in')
+            ai = self._effective_in(ai, exp.get('afternoon_in'), d)
             ao = a.afternoon_out or exp.get('afternoon_out')
             ma = self.diff_minutes(ai, ao) if ai and ao else None
         else:
