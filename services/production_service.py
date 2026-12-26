@@ -13,6 +13,12 @@ REASONS = {
     "HORNO": ("Quemado", "Roto", "Crudo o mal hecho", "Se cayó", "Otro"),
     "MOSTRADOR": ("No vendido", "Vencido", "Roto", "Se cayó", "Otro"),
 }
+# Solo lo que fabrica Porá. Cookies, sánguches, churros y bebidas los repone el proveedor.
+WASTE_CATEGORIES = (
+    ("Chipá horneado", "Chipá", "🥖", "Chipá "),
+    ("Chipá congelado", "Congelados", "❄️", "Chipá congelado "),
+    ("Sin TACC", "Artículos Porá", "🧁", ""),
+)
 SUPPLY_UNITS = {"KG": "kg", "UNIT": "unidades", "LITRO": "litros"}
 DEFAULT_SUPPLIES = [("Queso", "KG"), ("Fécula de mandioca", "KG"), ("Manteca", "KG"),
                     ("Huevos", "UNIT"), ("Leche", "LITRO")]
@@ -52,9 +58,14 @@ def add_waste(user, place: str, reason: str, product_id, qty_txt: str, unit: str
         raise ValueError("Elegí horno o mostrador.")
     if reason not in REASONS[place]:
         raise ValueError("Elegí el motivo.")
-    p = db.session.get(PosProduct, int(product_id or 0))
+    try:
+        p = db.session.get(PosProduct, int(product_id or 0))
+    except ValueError:
+        p = None
     if p is None or not p.is_active:
         raise ValueError("Elegí un producto.")
+    if p.category not in {c[0] for c in WASTE_CATEGORIES}:
+        raise ValueError("Ese producto lo repone el proveedor: no va en la merma.")
     unit = (unit or p.stock_unit or "UNIT").upper()
     if unit not in STOCK_UNITS:
         raise ValueError("Unidad inválida.")
@@ -66,6 +77,22 @@ def add_waste(user, place: str, reason: str, product_id, qty_txt: str, unit: str
     db.session.add(e)
     db.session.commit()
     return e
+
+
+def waste_groups() -> list[dict]:
+    """Productos propios agrupados por categoría, con un nombre corto para el botón."""
+    ensure_tables()
+    out = []
+    for cat, label, emoji, prefix in WASTE_CATEGORIES:
+        items = []
+        for p in (PosProduct.query.filter_by(is_active=True, category=cat).order_by(PosProduct.code.asc()).all()):
+            short = p.name[len(prefix):] if prefix and p.name.lower().startswith(prefix.lower()) else p.name
+            short = short.strip().rstrip(".") or p.name
+            items.append({"id": p.id, "short": short[:1].upper() + short[1:],
+                          "unit": p.stock_unit if p.stock_unit in STOCK_UNITS else "UNIT"})
+        if items:
+            out.append({"name": label, "emoji": emoji, "prods": items})
+    return out
 
 
 def save_count(user, values: dict, today: date) -> int:

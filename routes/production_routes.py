@@ -6,7 +6,6 @@ from datetime import date, timedelta
 from flask import redirect, render_template_string, request, url_for
 
 from extensions import db
-from models.pos import PosProduct
 from models.production import Supply, SupplyCount, WasteEntry
 from services.attendance_quick_service import local_today
 from services.pos_service import STOCK_UNITS, can_use_pos
@@ -18,6 +17,7 @@ from services.production_service import (
     ensure_tables,
     save_count,
     unit_txt,
+    waste_groups,
     week_start,
 )
 from services.roles import can_manage_attendance
@@ -35,6 +35,19 @@ M_EXTRA_CSS = """
   .kv{display:flex;justify-content:space-between;gap:10px;padding:8px 0;border-bottom:1px solid rgba(255,255,255,.08);font-size:14px;}
   .cnt{display:grid;grid-template-columns:1fr 110px;gap:8px;align-items:center;padding:8px 0;border-bottom:1px solid rgba(255,255,255,.08);}
   .cnt small{display:block;color:rgba(255,255,255,.55);font-size:11px;}
+  .picked{padding:10px 12px;border-radius:12px;background:rgba(255,255,255,.06);font-size:13px;color:rgba(255,255,255,.6);}
+  .picked.on{background:rgba(217,130,43,.18);color:#fff;font-weight:700;}
+  .acc{border:1px solid rgba(255,255,255,.12);border-radius:14px;margin-top:8px;overflow:hidden;background:#181824;}
+  .acc summary{list-style:none;display:flex;justify-content:space-between;align-items:center;padding:13px 14px;font-weight:700;font-size:15px;cursor:pointer;}
+  .acc summary::-webkit-details-marker{display:none;}
+  .acc summary::after{content:'▾';margin-left:8px;color:rgba(255,255,255,.5);}
+  .acc[open] summary::after{content:'▴';}
+  .acc summary small{margin-left:auto;background:rgba(255,255,255,.1);border-radius:999px;padding:2px 8px;font-size:11px;font-weight:600;}
+  .pgrid{display:grid;grid-template-columns:1fr 1fr;gap:8px;padding:0 10px 12px;}
+  .pgrid label{margin:0;display:flex;align-items:center;justify-content:center;text-align:center;min-height:52px;padding:8px;
+               border-radius:12px;border:1px solid rgba(255,255,255,.16);background:#101018;color:#fff;font-size:13px;cursor:pointer;}
+  .pgrid input{display:none;}
+  .pgrid label:has(input:checked){background:#d9822b;border-color:#d9822b;font-weight:700;}
 </style>
 """
 
@@ -57,12 +70,14 @@ M_WASTE_HTML = """
     <label>Motivo</label>
     <div class="chips">{% for r in reasons %}<label><input type="radio" name="reason" value="{{ r }}" required {% if loop.first %}checked{% endif %}>{{ r }}</label>{% endfor %}</div>
     <label>Producto</label>
-    <select name="product_id" id="prod" required>
-      <option value="">Elegí...</option>
-      {% for cat, items in groups %}<optgroup label="{{ cat }}">
-        {% for p in items %}<option value="{{ p.id }}" data-u="{{ p.stock_unit }}">{{ p.name }}</option>{% endfor %}
-      </optgroup>{% endfor %}
-    </select>
+    <div class="picked" id="picked">Tocá una categoría y elegí el producto</div>
+    {% for g in wgroups %}
+      <details class="acc" {% if loop.first %}open{% endif %}>
+        <summary><span>{{ g.emoji }} {{ g.name }}</span><small>{{ g.prods|length }}</small></summary>
+        <div class="pgrid">{% for p in g.prods %}<label><input type="radio" name="product_id" value="{{ p.id }}" data-u="{{ p.unit }}" data-n="{{ g.name }} · {{ p.short }}" required><span>{{ p.short }}</span></label>{% endfor %}</div>
+      </details>
+    {% endfor %}
+    {% if not wgroups %}<div class="muted">No hay productos propios cargados.</div>{% endif %}
     <label>Cantidad</label>
     <input name="qty" inputmode="decimal" required placeholder="Ej.: 0,5">
     <div class="chips">{% for k, v in units.items() %}<label><input type="radio" name="unit" value="{{ k }}" {% if k == 'UNIT' %}checked{% endif %}>{{ v }}</label>{% endfor %}</div>
@@ -75,8 +90,9 @@ M_WASTE_HTML = """
   {% if not today_rows %}<div class="muted">Sin merma hoy.</div>{% endif %}
 </div></div>
 <script>
-document.getElementById('prod').onchange=function(){ var o=this.selectedOptions[0]; if(!o||!o.dataset.u) return;
-  var r=document.querySelector('input[name=unit][value='+o.dataset.u+']'); if(r) r.checked=true; };
+document.querySelectorAll('input[name=product_id]').forEach(function(i){ i.onchange=function(){
+  var r=document.querySelector('input[name=unit][value='+i.dataset.u+']'); if(r) r.checked=true;
+  var p=document.getElementById('picked'); p.textContent='✔ '+i.dataset.n; p.classList.add('on'); }; });
 </script>
 </body></html>
 """
@@ -158,14 +174,6 @@ COUNT_HTML = """
 """
 
 
-def _groups():
-    products = PosProduct.query.filter_by(is_active=True, in_stock=True).order_by(PosProduct.code.asc()).all()
-    groups = {}
-    for p in products:
-        groups.setdefault(p.category, []).append(p)
-    return list(groups.items())
-
-
 def _num(v) -> str:
     return f"{v:,.3f}".rstrip("0").rstrip(".").replace(",", "X").replace(".", ",").replace("X", ".")
 
@@ -194,7 +202,7 @@ def register_production_mobile_routes(app, *, mobile_login_required, mobile_curr
         rows = WasteEntry.query.filter_by(day=today).order_by(WasteEntry.created_at.desc()).limit(40).all()
         return render_template_string(
             M_WASTE_HTML, mobile_css=MOBILE_BASE_CSS, extra_css=M_EXTRA_CSS, places=PLACES, place=place,
-            reasons=REASONS[place], groups=_groups(), units=STOCK_UNITS, msg=msg, err=err,
+            reasons=REASONS[place], wgroups=waste_groups(), units=STOCK_UNITS, msg=msg, err=err,
             today_rows=[{"time": r.created_at.strftime("%H:%M"), "place": PLACES.get(r.place, r.place),
                          "what": r.product_name, "reason": r.reason, "qty": unit_txt(r.qty, r.unit)} for r in rows])
 

@@ -40,6 +40,13 @@ for txt in ("t-inicio", "t-produccion", "t-yo", "t-super", "Merma de hoy", "sin 
 # Merma
 t = m.get("/m/merma?p=MOSTRADOR").get_data(as_text=True)
 assert "No vendido" in t and "Quemado" not in t
+assert "Congelados" in t and "Artículos Porá" in t and "Clásicos 1/2kg" in t
+assert "Cookie clásica" not in t and "Pebetes" not in t and "Churros" not in t and "Coca-Cola" not in t
+with app.app_context():
+    cookie = PosProduct.query.filter_by(name="Cookie clásica").first().id
+t = m.post("/m/merma", data={"place": "MOSTRADOR", "reason": "Vencido", "product_id": cookie, "qty": "1",
+                             "unit": "UNIT"}).get_data(as_text=True)
+assert "lo repone el proveedor" in t
 t = m.post("/m/merma", data={"place": "HORNO", "reason": "Quemado", "product_id": clasico, "qty": "0,4",
                              "unit": "KG"}).get_data(as_text=True)
 assert "Guardado:" in t and "0,4 kg" in t, t[:500]

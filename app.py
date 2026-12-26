@@ -718,6 +718,10 @@ MOBILE_BASE_CSS = """
   .decide-form .comment{width:100%; box-sizing:border-box; padding:10px 12px; border-radius:14px; border:1px solid rgba(255,255,255,0.12); background:rgba(255,255,255,0.06); color:#fff; font-size:14px;}
   .decide-form .actions{display:flex; gap:10px; align-items:center; justify-content:flex-start; flex-wrap:wrap;}
   #install-app{position:fixed; left:14px; right:14px; bottom:14px; max-width:532px; margin:0 auto; z-index:50; background:#5a2ca0; border:0; box-shadow:0 6px 20px rgba(0,0,0,.4);}
+  /* Botón de sonido de Mayoristas: arriba a la derecha, chico, para no tapar la barra de abajo. */
+  #pora-wh-sound-control{top:calc(10px + env(safe-area-inset-top)) !important; bottom:auto !important; right:10px !important;}
+  #pora-wh-sound-control .pora-wh-sound-toggle{padding:5px 9px !important; font-size:11px !important; opacity:.85;}
+  #pora-wh-sound-control .pora-wh-sound-panel{top:38px !important; bottom:auto !important;}
 </style>
 <link rel="manifest" href="/m/manifest.webmanifest">
 <meta name="theme-color" content="#0f0f14">
