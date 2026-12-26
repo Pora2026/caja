@@ -33,7 +33,7 @@ m = app.test_client()
 with m.session_transaction() as s:
     s[A.MOBILE_SESSION_KEY] = aid
 t = m.get("/m/menu").get_data(as_text=True)
-for txt in ("t-inicio", "t-produccion", "t-yo", "t-super", "Merma del turno", "falta cargar al cierre", "Conteo semanal",
+for txt in ("t-inicio", "t-produccion", "t-yo", "t-super", "Merma de hoy", "sin merma: cargá solo si hubo", "Conteo semanal",
             "faltan 5 insumo(s)", "queso, fécula de mandioca, manteca"):
     assert txt in t, txt
 

@@ -46,7 +46,7 @@ M_WASTE_HTML = """
 <body><div class="wrap"><div class="card">
   <div style="margin-bottom:12px;"><a class="btn2" href="{{ url_for('m_menu') }}#produccion">&larr; Volver</a></div>
   <div class="title">Merma</div>
-  <div class="sub">Lo que se pierde. Cargalo al cierre del turno.</div>
+  <div class="sub">Cargá solo si hubo merma. Si no cargás nada, se toma como cero.</div>
   {% if msg %}<div class="ok">{{ msg }}</div>{% endif %}
   {% if err %}<div class="err">{{ err }}</div>{% endif %}
   <div class="place">
@@ -72,7 +72,7 @@ M_WASTE_HTML = """
   </form>
   <h3 style="margin-top:22px;">Merma de hoy</h3>
   {% for r in today_rows %}<div class="kv"><span>{{ r.time }} · {{ r.place }} · {{ r.what }} · {{ r.reason }}</span><b>{{ r.qty }}</b></div>{% endfor %}
-  {% if not today_rows %}<div class="muted">Todavía no se cargó merma hoy.</div>{% endif %}
+  {% if not today_rows %}<div class="muted">Sin merma hoy.</div>{% endif %}
 </div></div>
 <script>
 document.getElementById('prod').onchange=function(){ var o=this.selectedOptions[0]; if(!o||!o.dataset.u) return;

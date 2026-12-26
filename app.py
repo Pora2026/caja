@@ -819,8 +819,8 @@ M_MENU_HTML = """
       {% if show_stock and st %}
         <a class="todo {{ 'ok' if st.production else '' }}" href="{{ url_for('m_stock') }}"><i>{{ '✅' if st.production else '➕' }}</i>
           <div>Producción de hoy<small>{% if st.production %}{{ st.production }} carga(s){% else %}todavía no se cargó nada{% endif %}</small></div></a>
-        <a class="todo {{ 'ok' if st.waste else 'warn' }}" href="{{ url_for('m_waste') }}"><i>{{ '✅' if st.waste else '🔥' }}</i>
-          <div>Merma del turno<small>{% if st.waste %}{{ st.waste }} carga(s){% else %}falta cargar al cierre{% endif %}</small></div></a>
+        <a class="todo ok" href="{{ url_for('m_waste') }}"><i>🔥</i>
+          <div>Merma de hoy<small>{% if st.waste %}{{ st.waste }} carga(s){% else %}sin merma: cargá solo si hubo{% endif %}</small></div></a>
         <a class="todo {{ 'ok' if st.count_done else 'warn' }}" href="{{ url_for('m_count') }}"><i>{{ '✅' if st.count_done else '📦' }}</i>
           <div>Conteo semanal<small>{% if st.count_done %}listo esta semana{% else %}faltan {{ st.count_missing }} insumo(s), hasta el {{ st.week_end }}{% endif %}</small></div></a>
       {% endif %}
