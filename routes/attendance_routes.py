@@ -425,6 +425,10 @@ ASISTENCIA_HTML = """
   .attendance-table .detail-cell{min-width:90px;}
   .attendance-table .subrow td{border-top:1px dashed #d9d9d9;}
   .w-time{width:112px;}
+.entry-cell{white-space:nowrap;}
+.entry-cell .plan{color:#888;font-size:12px;margin-right:6px;}
+.entry-cell .src{margin-left:6px;font-size:15px;cursor:help;}
+.entry-legend{font-size:12px;color:#666;margin:6px 0;}
   .tardy-ok{color:#666;}
   .tardy-late{font-weight:800;color:#b42318;}
   .day-warning{margin-top:4px;font-size:.82em;color:#b42318;}
@@ -529,6 +533,7 @@ ASISTENCIA_HTML = """
   <!-- Botón por defecto: Enter guarda sin abrir el detalle de nadie. -->
   <button type="submit" style="position:absolute;left:-9999px;" tabindex="-1" aria-hidden="true">Guardar</button>
 
+  <div class="entry-legend">Entrada: en gris el horario, al lado la hora real. 📱 QR · 🔢 PIN · ✍️ a mano</div>
   <table class="attendance-table">
     <tr>
       <th>Empleado</th>
@@ -561,7 +566,7 @@ ASISTENCIA_HTML = """
           {% if r.chip %}<span class="chip {{r.chip_class}}">{{r.chip}}</span>{% elif r.novelty %}<div class="muted">{{r.novelty}}</div>{% endif %}
         </td>
         <td class="turn-cell">Manana</td>
-        <td><input class="w-time {{'preset' if r.mi_preset else ''}}" type="time" name="{{r.key}}_mi" value="{{r.morning_in}}" {% if r.lock_times %}readonly{% endif %}></td>
+        <td class="entry-cell">{% if r.mi_src %}<span class="plan" title="Horario">{{r.mi_plan}}</span>{% endif %}<input class="w-time {{'preset' if r.mi_preset else ''}}" type="time" name="{{r.key}}_mi" value="{{r.morning_in}}" {% if r.lock_times %}readonly{% endif %}>{% if r.mi_src %}<span class="src" title="{{r.mi_src.title}}">{{r.mi_src.icon}}</span>{% endif %}</td>
         <td class="{{ 'tardy-late' if r.morning_issues else 'tardy-ok' }}">
           {% if r.morning_issues %}
             {% for issue in r.morning_issues %}<div>{{issue}}</div>{% endfor %}
@@ -580,7 +585,7 @@ ASISTENCIA_HTML = """
       </tr>
       <tr class="subrow {% if r.is_vac %}vac-row{% elif r.has_warning %}warn-row{% endif %}">
         <td class="turn-cell">Tarde</td>
-        <td><input class="w-time {{'preset' if r.ai_preset else ''}}" type="time" name="{{r.key}}_ai" value="{{r.afternoon_in}}" {% if r.lock_times %}readonly{% endif %}></td>
+        <td class="entry-cell">{% if r.ai_src %}<span class="plan" title="Horario">{{r.ai_plan}}</span>{% endif %}<input class="w-time {{'preset' if r.ai_preset else ''}}" type="time" name="{{r.key}}_ai" value="{{r.afternoon_in}}" {% if r.lock_times %}readonly{% endif %}>{% if r.ai_src %}<span class="src" title="{{r.ai_src.title}}">{{r.ai_src.icon}}</span>{% endif %}</td>
         <td class="{{ 'tardy-late' if r.afternoon_issues else 'tardy-ok' }}">
           {% if r.afternoon_issues %}
             {% for issue in r.afternoon_issues %}<div>{{issue}}</div>{% endfor %}
@@ -603,7 +608,7 @@ ASISTENCIA_HTML = """
         </td>
 
         {% if r.single_period == 'morning' %}
-          <td><input class="w-time {{'preset' if r.mi_preset else ''}}" type="time" name="{{r.key}}_mi" value="{{r.morning_in}}" {% if r.lock_times %}readonly{% endif %}></td>
+          <td class="entry-cell">{% if r.mi_src %}<span class="plan" title="Horario">{{r.mi_plan}}</span>{% endif %}<input class="w-time {{'preset' if r.mi_preset else ''}}" type="time" name="{{r.key}}_mi" value="{{r.morning_in}}" {% if r.lock_times %}readonly{% endif %}>{% if r.mi_src %}<span class="src" title="{{r.mi_src.title}}">{{r.mi_src.icon}}</span>{% endif %}</td>
           <td class="{{ 'tardy-late' if r.morning_issues else 'tardy-ok' }}">
             {% if r.morning_issues %}
               {% for issue in r.morning_issues %}<div>{{issue}}</div>{% endfor %}
@@ -615,7 +620,7 @@ ASISTENCIA_HTML = """
         {% else %}
           <input type="hidden" name="{{r.key}}_mi" value="">
           <input type="hidden" name="{{r.key}}_mo" value="">
-          <td><input class="w-time {{'preset' if r.ai_preset else ''}}" type="time" name="{{r.key}}_ai" value="{{r.afternoon_in}}" {% if r.lock_times %}readonly{% endif %}></td>
+          <td class="entry-cell">{% if r.ai_src %}<span class="plan" title="Horario">{{r.ai_plan}}</span>{% endif %}<input class="w-time {{'preset' if r.ai_preset else ''}}" type="time" name="{{r.key}}_ai" value="{{r.afternoon_in}}" {% if r.lock_times %}readonly{% endif %}>{% if r.ai_src %}<span class="src" title="{{r.ai_src.title}}">{{r.ai_src.icon}}</span>{% endif %}</td>
           <td class="{{ 'tardy-late' if r.afternoon_issues else 'tardy-ok' }}">
             {% if r.afternoon_issues %}
               {% for issue in r.afternoon_issues %}<div>{{issue}}</div>{% endfor %}
@@ -882,6 +887,28 @@ window.addEventListener("load", () => {
 </html>
 """
 
+
+
+_MARK_SOURCES = {
+    'MOBILE': ('📱', 'Marcó con QR'),
+    'PC_PIN': ('🔢', 'Marcó con PIN'),
+}
+
+
+def _entry_source(mark, real, planned, preset):
+    """Ícono del origen de la hora real de entrada: QR, PIN o a mano."""
+    real = (real or '').strip()
+    if preset or not real:
+        return None
+    marked = mark.marked_at.strftime('%H:%M') if mark is not None and mark.marked_at else ''
+    if marked and marked == real:
+        icon, title = _MARK_SOURCES.get((mark.source or '').upper(), _MARK_SOURCES['MOBILE'])
+        return {'icon': icon, 'title': f'{title} a las {real}'}
+    if marked:
+        return {'icon': '✍️', 'title': f'Cargado a mano. La marca decía {marked}'}
+    if real != (planned or '').strip():
+        return {'icon': '✍️', 'title': 'Cargado a mano'}
+    return None
 
 
 def register_attendance_routes(
@@ -1551,6 +1578,13 @@ def register_attendance_routes(
 
         rows = []
         auto_fix_commit = False
+        day_marks = {}
+        try:
+            from models.attendance import AttendanceMark
+            for m in AttendanceMark.query.filter_by(day=day_obj).all():
+                day_marks[((m.employee or '').strip(), m.slot)] = m
+        except Exception:  # noqa: BLE001 - sin tabla de marcas todavia
+            db.session.rollback()
         for emp_name in active_employees:
             key = attendance_service.emp_key(emp_name)
             row = Attendance.query.filter_by(day=day_obj, employee=emp_name).first()
@@ -1727,6 +1761,10 @@ def register_attendance_routes(
                 'warn_text': warn_text,
                 'chip': chip,
                 'chip_class': chip_class,
+                'mi_plan': exp.get('morning_in') or '',
+                'ai_plan': exp.get('afternoon_in') or '',
+                'mi_src': _entry_source(day_marks.get((emp_name, 'morning_in')), row.morning_in, exp.get('morning_in'), mi_preset),
+                'ai_src': _entry_source(day_marks.get((emp_name, 'afternoon_in')), row.afternoon_in, exp.get('afternoon_in'), ai_preset),
                 'mi_preset': mi_preset,
                 'mo_preset': mo_preset,
                 'ai_preset': ai_preset,
