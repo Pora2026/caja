@@ -651,8 +651,16 @@ SCHEDULE_HTML = """
     if (!cells.length) return;
     var src = cells[0], sv = src.querySelector('select.pick').value, si = inputs(src);
     for (var c = 1; c < cells.length; c++) {
-      cells[c].querySelector('select.pick').value = sv;
       var di = inputs(cells[c]);
+      if (c === 5 && sv !== 'FRANCO') {
+        // Sábado: medio día. Mañana si el lunes empieza antes de las 12.
+        var start = si[0].value || si[2].value || '';
+        var half = start && start < '12:00' ? ['07:55', '13:00', '', ''] : ['15:55', '21:00', '', ''];
+        for (var j = 0; j < 4; j++) di[j].value = half[j];
+        manual(di[0]);
+        continue;
+      }
+      cells[c].querySelector('select.pick').value = sv;
       for (var i = 0; i < 4; i++) di[i].value = si[i].value;
     }
   }
@@ -846,6 +854,12 @@ def register_attendance_quick_routes(
         ("Temprano Corrido", "07:25", "16:35", "", ""),
         ("Cortado", "07:55", "13:00", "16:55", "21:00"),
         ("Corrido", "07:55", "17:05", "", ""),
+        ("Media jornada mañana", "07:55", "13:00", "", ""),
+        ("Media jornada tarde", "15:55", "21:00", "", ""),
+    )
+    # Horarios que se suman una sola vez a bases que ya tenían la lista armada.
+    EXTRA_TEMPLATES = (
+        ("tpl_media_jornada_v1", ("Media jornada mañana", "Media jornada tarde")),
     )
     tpl_ready = {"ok": False}
 
@@ -855,6 +869,21 @@ def register_attendance_quick_routes(
             if ScheduleTemplate.query.count() == 0:
                 for i, (name, a, b, c, d) in enumerate(DEFAULT_TEMPLATES):
                     db.session.add(ScheduleTemplate(name=name, in1=a, out1=b, in2=c or None, out2=d or None, sort=i))
+                db.session.commit()
+            PaySetting.__table__.create(bind=db.engine, checkfirst=True)
+            by_name = {t[0]: t for t in DEFAULT_TEMPLATES}
+            for flag, names in EXTRA_TEMPLATES:
+                if db.session.get(PaySetting, flag) is not None:
+                    continue
+                current = {t.name.casefold() for t in ScheduleTemplate.query.all()}
+                top = max([t.sort for t in ScheduleTemplate.query.all()] or [0])
+                for name in names:
+                    if name.casefold() not in current:
+                        top += 1
+                        _n, a, b, c, d = by_name[name]
+                        db.session.add(ScheduleTemplate(name=name, in1=a, out1=b, in2=c or None,
+                                                        out2=d or None, sort=top))
+                db.session.add(PaySetting(key=flag, value="1"))
                 db.session.commit()
             tpl_ready["ok"] = True
         return ScheduleTemplate.query.order_by(ScheduleTemplate.sort.asc(), ScheduleTemplate.id.asc()).all()
@@ -956,6 +985,7 @@ def register_attendance_quick_routes(
                     return redirect(url_for("attendance_weekly_schedule", week=monday.isoformat(),
                                             msg=f"Se copiaron {copied} días de la semana anterior."))
 
+                long_saturdays = []
                 for u in users:
                     for d in days:
                         suffix = f"{u.id}_{d.isoformat()}"
@@ -969,9 +999,14 @@ def register_attendance_quick_routes(
                         except ValueError as ex:
                             raise ValueError(f"{u.username} {DAY_NAMES[d.weekday()]} {d.strftime('%d/%m')}: {ex}")
                         _write_schedule(u.id, d, data, u.username)
+                        if d.weekday() == 5 and _schedule_minutes(data) > svc.SATURDAY_MIN:
+                            long_saturdays.append(u.username)
                 db.session.commit()
-                return redirect(url_for("attendance_weekly_schedule", week=monday.isoformat(),
-                                        msg="Horarios guardados."))
+                done = "Horarios guardados."
+                if long_saturdays:
+                    done += (" Ojo: el sábado de " + ", ".join(long_saturdays)
+                             + " dura más de medio día. Si no es una excepción, elegí Media jornada mañana o Media jornada tarde.")
+                return redirect(url_for("attendance_weekly_schedule", week=monday.isoformat(), msg=done))
             except Exception as ex:  # noqa: BLE001 - se muestra al usuario
                 db.session.rollback()
                 err = str(ex)
