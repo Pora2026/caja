@@ -740,10 +740,38 @@ ATTENDANCE_DETAIL_HTML = """
 
   {% if msg %}<div class="box" style="margin-top:12px;border-color:#7ad2a4;background:#dff5e6;"><b>{{msg}}</b></div>{% endif %}
 
+  {% if real_rows %}
+  <div class="box" style="margin-top:12px;border-color:#2e7d32;">
+    <b style="font-size:16px;">✍️ Hora real</b>
+    <div class="muted" style="margin:4px 0 10px;">Cargar acá es como marcar con QR o PIN, pero a mano. No cambia el horario.
+      Llegar antes no suma horas.</div>
+    <form method="post">
+      <input type="hidden" name="action" value="save_real">
+      <input type="hidden" name="d" value="{{d}}">
+      <input type="hidden" name="employee" value="{{employee}}">
+      <div class="detail-grid">
+        {% for r in real_rows %}
+        <div class="field">
+          <label class="muted">{{ r.label }} <span title="Horario">(horario {{ r.plan }})</span></label>
+          <div style="white-space:nowrap;"><input type="time" name="real_{{ r.field }}" value="{{ r.value }}">
+          {% if r.src %}<span title="{{ r.src.title }}" style="font-size:15px;margin-left:4px;">{{ r.src.icon }}</span>{% endif %}</div>
+        </div>
+        {% endfor %}
+      </div>
+      <div class="field" style="margin-top:10px;">
+        <label class="muted">Motivo (solo si salió después de hora)</label>
+        <input style="width:100%;" name="real_reason" maxlength="150" placeholder="Ej.: se quedó a hacer inventario">
+      </div>
+      <button class="btn" type="submit" style="margin-top:10px;">Guardar hora real</button>
+    </form>
+  </div>
+  {% endif %}
+
   {% if can_manage %}
-  <details class="box" style="margin-top:12px;border-color:#5a2ca0;" {% if err %}open{% endif %}>
-    <summary style="cursor:pointer;font-size:16px;"><b>✏️ Cambiar el horario de este día</b></summary>
-    <div class="muted" style="margin:6px 0 10px;">Solo cambia el {{d}} de {{employee}}. Para toda la semana, usá
+  <details class="box" style="margin-top:12px;border-color:#5a2ca0;">
+    <summary style="cursor:pointer;font-size:16px;"><b>✏️ Cambiar el horario estipulado de este día</b></summary>
+    <div class="muted" style="margin:6px 0 10px;"><b>Esto cambia el horario, no la hora real.</b> Para la hora a la que llegó o se fue, usá Hora real.
+      Solo cambia el {{d}} de {{employee}}. Para toda la semana, usá
       <a href="{{ url_for('attendance_weekly_schedule', week=d) }}">Horarios semanales</a>.</div>
     <form method="post" action="{{ url_for('attendance_day_schedule') }}" id="day-sched">
       <input type="hidden" name="d" value="{{d}}">
@@ -894,6 +922,13 @@ _MARK_SOURCES = {
     'QR': ('📱', 'Marcó con QR'),
     'MOBILE': ('📱', 'Marcó con QR'),
     'PC_PIN': ('🔢', 'Marcó con PIN'),
+}
+
+
+REAL_FIELDS = ('morning_in', 'morning_out', 'afternoon_in', 'afternoon_out')
+REAL_LABELS = {
+    'morning_in': 'Entrada', 'morning_out': 'Salida',
+    'afternoon_in': 'Entrada tarde', 'afternoon_out': 'Salida tarde',
 }
 
 
@@ -1863,7 +1898,34 @@ def register_attendance_routes(
             db.session.flush()
             db.session.commit()
 
-        if request.method == 'POST':
+        if request.method == 'POST' and (request.form.get('action') or '') == 'save_real':
+            try:
+                exp_r = attendance_service.expected_times_for_employee(emp_name, day_obj, row)
+                late_exit = []
+                for field in REAL_FIELDS:
+                    if not (exp_r.get(field) or ''):
+                        continue
+                    v = (request.form.get(f'real_{field}') or '').strip()
+                    if v and not attendance_service.valid_time_str(v):
+                        raise ValueError(f'Hora inválida: {v}')
+                    if field.endswith('_out') and v and v > (exp_r.get(field) or ''):
+                        late_exit.append(f"{REAL_LABELS[field]} {v}")
+                    setattr(row, field, v or None)
+                reason = (request.form.get('real_reason') or '').strip()[:150]
+                if late_exit and not reason and not (row.notes or '').strip():
+                    raise ValueError('Salió después de hora: escribí el motivo.')
+                if reason:
+                    old = (row.notes or '').strip()
+                    extra = f"{', '.join(late_exit) + ': ' if late_exit else ''}{reason}"
+                    row.notes = f"{old} | {extra}" if old else extra
+                db.session.commit()
+                backup_caja_local_y_drive()
+                return redirect(url_for('attendance_detail', d=d, employee=emp_name, msg='Hora real guardada.'))
+            except Exception as ex:
+                db.session.rollback()
+                err = str(ex)
+
+        if request.method == 'POST' and (request.form.get('action') or '') != 'save_real':
             try:
                 mode = (request.form.get('mode') or row.mode or 'AUTO').strip().upper()
                 if mode not in ('AUTO', 'MANUAL'):
@@ -1990,10 +2052,32 @@ def register_attendance_routes(
         else:
             day_slots = [ai_, ao_, '', '']
 
+        real_rows = []
+        try:
+            from models.attendance import AttendanceMark
+            marks = {m.slot: m for m in AttendanceMark.query.filter_by(day=day_obj, employee=emp_name).all()}
+        except Exception:  # noqa: BLE001
+            db.session.rollback()
+            marks = {}
+        for field in REAL_FIELDS:
+            plan = exp.get(field) or ''
+            if not plan:
+                continue
+            value = getattr(row, field, None) or ''
+            src_fn = _exit_source if field.endswith('_out') else _entry_source
+            real_rows.append({
+                'field': field,
+                'label': REAL_LABELS[field],
+                'plan': plan,
+                'value': value or plan,
+                'src': src_fn(marks.get(field), value, plan, False),
+            })
+
         return render_template_string(
             ATTENDANCE_DETAIL_HTML,
             base_css=BASE_CSS,
             msg=msg,
+            real_rows=real_rows,
             day_slots=day_slots,
             schedule_templates=tpls,
             d=d,
