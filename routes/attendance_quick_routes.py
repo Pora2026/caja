@@ -854,12 +854,12 @@ def register_attendance_quick_routes(
         ("Temprano Corrido", "07:25", "16:35", "", ""),
         ("Cortado", "07:55", "13:00", "16:55", "21:00"),
         ("Corrido", "07:55", "17:05", "", ""),
-        ("Sábado mañana", "07:55", "13:00", "", ""),
-        ("Sábado tarde", "15:55", "21:00", "", ""),
+        ("Media jornada mañana", "07:55", "13:00", "", ""),
+        ("Media jornada tarde", "15:55", "21:00", "", ""),
     )
     # Horarios que se suman una sola vez a bases que ya tenían la lista armada.
     EXTRA_TEMPLATES = (
-        ("tpl_sabado_v1", ("Sábado mañana", "Sábado tarde")),
+        ("tpl_media_jornada_v1", ("Media jornada mañana", "Media jornada tarde")),
     )
     tpl_ready = {"ok": False}
 
@@ -1005,7 +1005,7 @@ def register_attendance_quick_routes(
                 done = "Horarios guardados."
                 if long_saturdays:
                     done += (" Ojo: el sábado de " + ", ".join(long_saturdays)
-                             + " dura más de medio día. Si no es una excepción, elegí Sábado mañana o Sábado tarde.")
+                             + " dura más de medio día. Si no es una excepción, elegí Media jornada mañana o Media jornada tarde.")
                 return redirect(url_for("attendance_weekly_schedule", week=monday.isoformat(), msg=done))
             except Exception as ex:  # noqa: BLE001 - se muestra al usuario
                 db.session.rollback()
