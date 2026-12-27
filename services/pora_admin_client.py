@@ -88,5 +88,8 @@ class PoraAdminClient:
         return self._call("POST", f"/api/v2/admin/days/{day}/expenses",
                           {"kind": kind, "category_id": category_id, "amount": amount, "note": note})
 
+    def set_no_expenses(self, day: str, value: bool) -> dict:
+        return self._call("PUT", f"/api/v2/admin/days/{day}/no-expenses", {"value": bool(value)})
+
     def delete_expense(self, day: str, expense_id: int) -> dict:
         return self._call("DELETE", f"/api/v2/admin/days/{day}/expenses/{int(expense_id)}")

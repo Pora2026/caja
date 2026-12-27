@@ -61,6 +61,10 @@ CSS = """
   .sum .kv.tot{font-weight:800;border-bottom:0;}
   .sum .miss{color:#f0a35e;font-weight:600;}
   .sum .neg{color:#ff9a9a;} .sum .pos{color:#7ee2a0;}
+  .nogas{padding:12px 14px;}
+  .nogas .chk{display:flex;align-items:center;gap:12px;margin:0;color:#fff;font-size:15px;cursor:pointer;}
+  .nogas .chk input{width:26px;height:26px;flex:0 0 26px;accent-color:#16a34a;}
+  .nogas .chk small{display:block;font-size:11px;color:rgba(255,255,255,.55);}
   .sum .rs{display:block;font-size:11px;font-weight:400;color:rgba(255,255,255,.55);margin-top:2px;}
 </style>
 """
@@ -140,6 +144,17 @@ PAGE = """
     {% endif %}
     <button class="btn go" type="submit">Guardar en PORÁ</button>
   </form>
+
+  {% if not exps.variable and not exps.fixed %}
+  <form method="post" id="g-none" action="{{ url_for('m_pora_day', d=day) }}#g-none" class="acc nogas">
+    <input type="hidden" name="action" value="no_expenses"><input type="hidden" name="kind" value="none">
+    <input type="hidden" name="value" value="{{ '0' if v.no_expenses else '1' }}">
+    <label class="chk"><input type="checkbox" {% if v.no_expenses %}checked{% endif %} onchange="this.form.submit()">
+      <span><b>Sin gastos</b><small>Tildalo si este día no hubo gastos</small></span></label>
+    {% if open_kind == 'none' and msg %}<div class="ok">{{ msg }}</div>{% endif %}
+    {% if open_kind == 'none' and err %}<div class="err">{{ err }}</div>{% endif %}
+  </form>
+  {% endif %}
 
   {% for kind, title in (('variable', '🧾 Gastos variables'), ('fixed', '📌 Gastos fijos')) %}
   <details class="acc" id="g-{{ kind }}" {% if exps[kind] or open_kind == kind %}open{% endif %}>
@@ -258,6 +273,8 @@ def _summary(v: dict):
     fix = sum(float(e.get("amount") or 0) for e in exps if e.get("kind") == "fixed")
     if exps:
         gastos = [row("Variables", var), row("Fijos", fix), row("Total gastos", var + fix, tot=True)]
+    elif v.get("no_expenses"):
+        gastos = [{"k": "Gastos del día", "val": "✔ sin gastos", "cls": "pos", "tot": True}]
     else:
         missing += 1
         gastos = [{"k": "Gastos del día", "val": "sin cargar", "cls": "miss", "tot": True}]
@@ -329,6 +346,10 @@ def register_pora_admin_mobile_routes(app, *, mobile_login_required, mobile_curr
                     client.add_expense(day, request.form.get("kind") or "", request.form.get("category_id"),
                                        amount, (request.form.get("note") or "").strip())
                     msg = f"Gasto agregado: {_money(amount)}."
+                elif action == "no_expenses":
+                    value = request.form.get("value") == "1"
+                    client.set_no_expenses(day, value)
+                    msg = "Marcado: hoy no hubo gastos." if value else "Se quitó la marca 'Sin gastos'."
                 elif action == "del_expense":
                     client.delete_expense(day, int(request.form.get("id") or 0))
                     msg = "Gasto borrado."
@@ -347,8 +368,8 @@ def register_pora_admin_mobile_routes(app, *, mobile_login_required, mobile_curr
                "saved": bool(msg and not err and request.form.get("action") == "save"),
                "open_kind": (request.form.get("kind")
                              if request.method == "POST" and v
-                             and request.form.get("action") in ("add_expense", "del_expense")
-                             and request.form.get("kind") in ("variable", "fixed") else None),
+                             and request.form.get("action") in ("add_expense", "del_expense", "no_expenses")
+                             and request.form.get("kind") in ("variable", "fixed", "none") else None),
                "sum_blocks": [], "missing": 0,
                "exps": {"variable": [], "fixed": []}, "totals": {"variable": "", "fixed": ""}}
         if v:

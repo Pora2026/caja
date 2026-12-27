@@ -40,7 +40,7 @@ def fake(method, url, json=None, headers=None, timeout=None):
                            "real_cash_profit", "real_digital_profit", "real_apps_collected", "daily_bna_accredited",
                            "reserved_funds_balance", "cash_real_balance")},
                        "reserved_funds_previous": 80000.0, "expected_cash_balance": 145000.0, "cash_difference": -1200.0,
-                       "opening_from_previous": False,
+                       "opening_from_previous": False, "no_expenses": state.get("no", False),
                        "reconciliation": {"explained_gap": -103634.0, "apps_effect": 112866.0,
                                           "operating_cash_change": -8000.0, "reserve_change": -280000.0,
                                           "bna_effect": 71500.0, "expected_cash": 46608.0, "real_balance": 88736.0,
@@ -48,6 +48,9 @@ def fake(method, url, json=None, headers=None, timeout=None):
                                           "unexplained_status": "Critico"},
                        "expenses": state["expenses"],
                        "categories": {"variable": [{"id": 1, "name": "Lorsani"}], "fixed": [{"id": 2, "name": "Alquiler"}]}})
+    if method == "PUT" and url.endswith("/no-expenses"):
+        state["no"] = json["value"]
+        return R(200, {"ok": True})
     if method == "PUT":
         if json.get("daily_bna_accredited") is not None and json["daily_bna_accredited"] < 0:
             return R(400, {"ok": False, "error": "invalid_payload", "detail": "daily_bna_accredited no puede ser negativo."})
@@ -109,8 +112,19 @@ assert "no puede ser negativo" in t
 t = m.post("/m/pora?d=2026-12-22", data={"action": "save", "real_cash_profit": "mil"}).get_data(as_text=True)
 assert "no es un importe válido" in t
 
+# Sin gastos: se tilda y deja de contar como pendiente.
+t = m.get("/m/pora?d=2026-12-22").get_data(as_text=True)
+assert "Sin gastos" in t and 'id="g-none"' in t
+before = t.count("sin cargar")
+t = m.post("/m/pora?d=2026-12-22", data={"action": "no_expenses", "kind": "none", "value": "1"}).get_data(as_text=True)
+assert "Marcado: hoy no hubo gastos." in t and "✔ sin gastos" in t and state["no"] is True
+assert t.index("Marcado: hoy") > t.index('id="g-none"')
+t = m.post("/m/pora?d=2026-12-22", data={"action": "no_expenses", "kind": "none", "value": "0"}).get_data(as_text=True)
+assert "Se quitó la marca" in t and state["no"] is False
+
 t = m.post("/m/pora?d=2026-12-22", data={"action": "add_expense", "kind": "variable", "category_id": "1",
                                           "amount": "25.000", "note": "F 1"}).get_data(as_text=True)
+assert 'id="g-none"' not in t
 assert "Gasto agregado: $ 25.000." in t and "Lorsani" in t and "F 1" in t
 # Se queda en la sección de gastos: el aviso está ahí y no arriba.
 assert 'action="/m/pora?d=2026-12-22#g-variable"' in t
