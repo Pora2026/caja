@@ -119,6 +119,21 @@ POS_HTML = r"""
   .results div:hover{background:#f3efff;}
   .sum td{padding:3px 8px;font-size:13px;} .muted{color:#666;font-size:12px;}
   .raw{font-family:monospace;font-size:11px;color:#666;word-break:break-all;}
+  .vhead{display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap;margin-bottom:12px;}
+  .vtitle{display:flex;align-items:center;gap:10px;}
+  .vtitle h2{margin:0;font-size:24px;}
+  .vdate{background:#f3efff;color:#5a2ca0;border-radius:999px;padding:4px 10px;font-weight:700;font-size:13px;}
+  .vback{display:inline-flex;align-items:center;justify-content:center;width:34px;height:34px;border-radius:50%;
+         border:1px solid #ddd;background:#fff;color:#333;text-decoration:none;font-size:18px;}
+  .vback:hover{background:#f3efff;border-color:#5a2ca0;color:#5a2ca0;}
+  .vnav{display:flex;gap:6px;flex-wrap:wrap;}
+  .vbtn{display:inline-flex;align-items:center;gap:6px;padding:7px 12px;border-radius:999px;border:1px solid #e2dcf0;
+        background:#fff;color:#3b2a63;text-decoration:none;font-size:13px;font-weight:600;box-shadow:0 1px 2px rgba(0,0,0,.05);
+        transition:background .12s,border-color .12s;}
+  .vbtn span{font-size:15px;}
+  .vbtn:hover{background:#f3efff;border-color:#5a2ca0;}
+  .vbtn.main{background:#5a2ca0;border-color:#5a2ca0;color:#fff;}
+  .vbtn.main:hover{background:#4a2386;}
   input[type=file]{display:none !important;}
   .pes{display:flex;gap:6px;flex-wrap:wrap;align-items:center;margin:6px 0 8px;font-size:13px;}
   .pes:empty{display:none;}
@@ -150,12 +165,19 @@ POS_HTML = r"""
 </style>
 </head>
 <body>
-<div class="top">
-  <div>
-    <h2 style="margin:0;">Ventas · {{ today_txt }}</h2>
-    <a href="{{ url_for('home') }}">&larr; Volver al panel</a> · <a href="{{ url_for('pos_report') }}"><b>📊 Resumen del día</b></a>
-    {% if manager %} · <a href="{{ url_for('pos_products') }}">Productos y precios</a> · <a href="{{ url_for('pos_labels') }}">Etiquetas</a> · <a href="{{ url_for('pos_stock') }}">Producción (stock)</a> · <a href="{{ url_for('pos_waste') }}">Merma</a> · <a href="{{ url_for('pos_count') }}">Conteo de stock</a>{% endif %}
-  </div>
+<div class="vhead">
+  <div class="vtitle"><a class="vback" href="{{ url_for('home') }}" title="Volver al panel">&larr;</a>
+    <h2>Ventas</h2><span class="vdate">{{ today_txt }}</span></div>
+  <nav class="vnav">
+    <a class="vbtn main" href="{{ url_for('pos_report') }}"><span>📊</span>Resumen del día</a>
+    {% if manager %}
+    <a class="vbtn" href="{{ url_for('pos_products') }}"><span>🏷️</span>Productos y precios</a>
+    <a class="vbtn" href="{{ url_for('pos_labels') }}"><span>🖨️</span>Etiquetas</a>
+    <a class="vbtn" href="{{ url_for('pos_stock') }}"><span>🥖</span>Producción</a>
+    <a class="vbtn" href="{{ url_for('pos_waste') }}"><span>🔥</span>Merma</a>
+    <a class="vbtn" href="{{ url_for('pos_count') }}"><span>📦</span>Conteo de stock</a>
+    {% endif %}
+  </nav>
 </div>
 
 {% if not products %}
