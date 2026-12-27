@@ -410,7 +410,7 @@ function render(){
     const p=byId[l.product_id], lt=lineTotal(l); if(lt==null) missing=true; else total+=lt;
     const what = p.unit!=='KG' ? p.name
       : l.amount ? `${p.name} por ${money(l.amount)}${l.real_g?` (pesó ${gtxt(l.real_g)})`:''}`
-      : `${p.name} ${gtxt(l.weight_g)}${l.real_g && l.real_g!==l.weight_g ? ` <span class="muted">(pesó ${gtxt(l.real_g)})</span>` : ''}${l.manual?' ✍':''}`;
+      : `${p.name} ${gtxt(l.weight_g)}${l.real_g && l.real_g!==l.weight_g ? ` <span class="muted">(pesó ${gtxt(l.real_g)})</span>` : ''}${overMargin(l.weight_g) && l.real_g ? ' <span class="muted">(pasó el margen)</span>' : ''}${l.manual?' ✍':''}`;
     const qty = p.unit==='KG' ? '' : `<button data-q="${i}" data-d="-1">−</button> ${l.qty} <button data-q="${i}" data-d="1">+</button>`;
     tb.insertAdjacentHTML('beforeend', `<tr><td>${what}</td><td class="r">${qty}</td><td class="r">${lt==null?'sin precio':money(lt)}</td><td><button data-rm="${i}">✕</button></td></tr>`);
   });
@@ -457,11 +457,16 @@ document.addEventListener('click', e=>{
       add(+k.dataset.kg, {amount: amt, real_g: grams>0 ? grams : null}); return; }
     if(!(grams>0)){ say('No hay peso. Poné el producto en la balanza o elegí los gramos.', false); return; }
     if(!manual && overMargin(grams) &&
-       !confirm(`${gtxt(grams)}: pasa ${grams%100} g del margen de ${MARGIN_G} g.\n\nLo ideal es sacar ${toTake(grams)} chipá y volver a pesar.\n¿Cobrar igual ${gtxt(grams)}?`)) return;
+       !confirm(`${shortName(byId[+k.dataset.kg])} ${gtxt(grams)}: pasa ${grams%100} g del margen de ${MARGIN_G} g.\n\n`+
+       `Si el cliente lo acepta así, COBRÁ ${money((priceOf(byId[+k.dataset.kg])||0)*grams/1000)}.\n`+
+       `(Con ${toTake(grams)} chipá menos serían ${money((priceOf(byId[+k.dataset.kg])||0)*chargeG(grams - grams%100)/1000)}.)\n\n`+
+       `Aceptar = se cobra ${gtxt(grams)} · Cancelar = sacan chipá y vuelven a pesar`)) return;
     if(fromPes>=0){ pesadas.splice(fromPes,1); pesSel=0; renderPes(); }
     else if(!manual){ heldG=0; usedLive=true; }  // ya se usó: no la guardes otra vez al sacarla
     presetG=0; if($('manual-g')) $('manual-g').value='';
-    add(+k.dataset.kg, manual ? {weight_g: grams, manual} : {weight_g: chargeG(grams), real_g: grams}); return; }
+    add(+k.dataset.kg, manual ? {weight_g: grams, manual} : {weight_g: chargeG(grams), real_g: grams});
+    const lp=byId[+k.dataset.kg], cg=manual?grams:chargeG(grams);
+    say(`+ ${shortName(lp)} ${gtxt(cg)} = ${money((priceOf(lp)||0)*cg/1000)}`, true); return; }
   const rm=e.target.closest('[data-rm]'); if(rm){ T().cart.splice(+rm.dataset.rm,1); render(); return; }
   const q=e.target.closest('[data-q]'); if(q){ const l=T().cart[+q.dataset.q]; l.qty+=(+q.dataset.d); if(l.qty<1) T().cart.splice(+q.dataset.q,1); render(); return; }
   const ch=e.target.closest('[data-ch]'); if(ch){ T().channel=ch.dataset.ch; render(); }
