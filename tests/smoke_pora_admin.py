@@ -40,6 +40,12 @@ def fake(method, url, json=None, headers=None, timeout=None):
                            "real_cash_profit", "real_digital_profit", "real_apps_collected", "daily_bna_accredited",
                            "reserved_funds_balance", "cash_real_balance")},
                        "reserved_funds_previous": 80000.0, "expected_cash_balance": 145000.0, "cash_difference": -1200.0,
+                       "opening_from_previous": False,
+                       "reconciliation": {"explained_gap": -103634.0, "apps_effect": 112866.0,
+                                          "operating_cash_change": -8000.0, "reserve_change": -280000.0,
+                                          "bna_effect": 71500.0, "expected_cash": 46608.0, "real_balance": 88736.0,
+                                          "unexplained": 42128.0, "unexplained_pct": 90.39,
+                                          "unexplained_status": "Critico"},
                        "expenses": state["expenses"],
                        "categories": {"variable": [{"id": 1, "name": "Lorsani"}], "fixed": [{"id": 2, "name": "Alquiler"}]}})
     if method == "PUT":
@@ -81,7 +87,9 @@ assert 'name="cash_opening_balance"' not in t
 assert "Resumen del día" in t and 'id="resumen" open' not in t
 # PORÁ dice "complete" porque CAJA mandó los turnos, pero faltan datos y gastos.
 assert ">completo<" not in t and "faltan 3 dato(s)" in t and "Gastos del día" in t and "sin cargar" in t
-assert "Saldo esperado" in t and "−$ 1.200" in t and "sigue el saldo anterior ($ 80.000)" in t
+assert "Saldo esperado" in t and "$ 46.608" in t and "sigue el saldo anterior ($ 80.000)" in t
+assert "Brecha explicada" in t and "−$ 103.634" in t and "Apps $ 112.866 · Caja −$ 8.000 · Reservas −$ 280.000 · BNA $ 71.500" in t
+assert "Diferencia sin explicar" in t and "$ 42.128" in t and "Crítico · 90,39% del saldo esperado" in t
 
 t = m.post("/m/pora?d=2026-12-22", data={"action": "save", "real_cash_profit": "250.000",
                                           "real_digital_profit": "180.000,50", "daily_bna_accredited": "",
@@ -104,6 +112,9 @@ assert "no es un importe válido" in t
 t = m.post("/m/pora?d=2026-12-22", data={"action": "add_expense", "kind": "variable", "category_id": "1",
                                           "amount": "25.000", "note": "F 1"}).get_data(as_text=True)
 assert "Gasto agregado: $ 25.000." in t and "Lorsani" in t and "F 1" in t
+# Se queda en la sección de gastos: el aviso está ahí y no arriba.
+assert 'action="/m/pora?d=2026-12-22#g-variable"' in t
+assert t.index("Gasto agregado") > t.index('id="g-variable"')
 t = m.post("/m/pora?d=2026-12-22", data={"action": "add_expense", "kind": "fixed", "category_id": "2",
                                           "amount": "0"}).get_data(as_text=True)
 assert "mayor a 0" in t

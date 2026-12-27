@@ -61,6 +61,7 @@ CSS = """
   .sum .kv.tot{font-weight:800;border-bottom:0;}
   .sum .miss{color:#f0a35e;font-weight:600;}
   .sum .neg{color:#ff9a9a;} .sum .pos{color:#7ee2a0;}
+  .sum .rs{display:block;font-size:11px;font-weight:400;color:rgba(255,255,255,.55);margin-top:2px;}
 </style>
 """
 
@@ -84,8 +85,10 @@ PAGE = """
     {% elif missing %}<a class="tag warn" href="#resumen" onclick="document.getElementById('resumen').open=true" style="color:#fff;text-decoration:none;">faltan {{ missing }} dato(s)</a>
     {% else %}<span class="tag ok">completo</span>{% endif %}{% endif %}</div>
 
+  {% if not open_kind %}
   {% if msg %}<div class="ok">{{ msg }}</div>{% endif %}
   {% if err %}<div class="err">{{ err }}</div>{% endif %}
+  {% endif %}
 
   {% macro summary(open) %}
   <details class="acc sum" id="resumen" {% if open %}open{% endif %}>
@@ -93,7 +96,7 @@ PAGE = """
     <div class="in">
       {% for title, rows in sum_blocks %}
         <h4>{{ title }}</h4>
-        {% for r in rows %}<div class="kv {{ 'tot' if r.tot else '' }}"><span>{{ r.k }}</span>
+        {% for r in rows %}<div class="kv {{ 'tot' if r.tot else '' }}"><span>{{ r.k }}{% if r.sub %}<small class="rs">{{ r.sub }}</small>{% endif %}</span>
           <b class="{{ r.cls }}">{{ r.val }}</b></div>{% endfor %}
       {% endfor %}
     </div>
@@ -112,7 +115,7 @@ PAGE = """
     </div>
   </details>
 
-  <form method="post" autocomplete="off">
+  <form method="post" autocomplete="off" action="{{ url_for('m_pora_day', d=day) }}#resumen">
     <input type="hidden" name="action" value="save">
     {% for title, sub, fields in groups %}
     <details class="acc" open>
@@ -139,17 +142,12 @@ PAGE = """
   </form>
 
   {% for kind, title in (('variable', '🧾 Gastos variables'), ('fixed', '📌 Gastos fijos')) %}
-  <details class="acc" {% if exps[kind] %}open{% endif %}>
+  <details class="acc" id="g-{{ kind }}" {% if exps[kind] or open_kind == kind %}open{% endif %}>
     <summary>{{ title }} <small>{{ exps[kind]|length }} · {{ totals[kind] }}</small></summary>
     <div class="in">
-      {% for e in exps[kind] %}
-      <div class="exp"><div>{{ e.category }}{% if e.note %}<small>{{ e.note }}</small>{% endif %}</div><b>{{ e.amount_txt }}</b>
-        <form method="post" style="margin:0;" onsubmit="return confirm('¿Borrar este gasto?');">
-          <input type="hidden" name="action" value="del_expense"><input type="hidden" name="id" value="{{ e.id }}">
-          <button type="submit" aria-label="Borrar">✕</button></form></div>
-      {% endfor %}
-      {% if not exps[kind] %}<div class="muted" style="margin-top:4px;">Todavía no hay gastos.</div>{% endif %}
-      <form method="post" autocomplete="off">
+      {% if open_kind == kind and msg %}<div class="ok">{{ msg }}</div>{% endif %}
+      {% if open_kind == kind and err %}<div class="err">{{ err }}</div>{% endif %}
+      <form method="post" autocomplete="off" action="{{ url_for('m_pora_day', d=day) }}#g-{{ kind }}">
         <input type="hidden" name="action" value="add_expense"><input type="hidden" name="kind" value="{{ kind }}">
         <label>Categoría</label>
         <select name="category_id" required>
@@ -163,6 +161,16 @@ PAGE = """
         <button class="btn" type="submit" style="margin-top:10px;">Agregar gasto</button>
       </form>
       <div class="hint">Las categorías nuevas se crean desde PORÁ en la PC.</div>
+      <div style="margin-top:12px;">
+      {% for e in exps[kind]|reverse %}
+      <div class="exp"><div>{{ e.category }}{% if e.note %}<small>{{ e.note }}</small>{% endif %}</div><b>{{ e.amount_txt }}</b>
+        <form method="post" style="margin:0;" action="{{ url_for('m_pora_day', d=day) }}#g-{{ kind }}" onsubmit="return confirm('¿Borrar este gasto?');">
+          <input type="hidden" name="action" value="del_expense"><input type="hidden" name="id" value="{{ e.id }}">
+          <input type="hidden" name="kind" value="{{ kind }}">
+          <button type="submit" aria-label="Borrar">✕</button></form></div>
+      {% endfor %}
+      {% if not exps[kind] %}<div class="muted">Todavía no hay gastos.</div>{% endif %}
+      </div>
     </div>
   </details>
   {% endfor %}
@@ -253,10 +261,30 @@ def _summary(v: dict):
     else:
         missing += 1
         gastos = [{"k": "Gastos del día", "val": "sin cargar", "cls": "miss", "tot": True}]
+    rc = v.get("reconciliation") or {}
+    gap = row("Brecha explicada", rc.get("explained_gap"), need=False)
+    gap["sub"] = "Apps {} · Caja {} · Reservas {} · BNA {}".format(
+        _money(rc.get("apps_effect")), _money(rc.get("operating_cash_change")),
+        _money(rc.get("reserve_change")), _money(rc.get("bna_effect")))
+    une = rc.get("unexplained")
+    if une is None:
+        diff = {"k": "Diferencia sin explicar", "val": "sin datos", "cls": "miss", "tot": True,
+                "sub": "falta saldo inicial o plata contada"}
+    else:
+        status = rc.get("unexplained_status") or ""
+        cls = {"Aceptable": "pos", "Atencion": "miss", "Critico": "neg"}.get(status, "")
+        pct = rc.get("unexplained_pct")
+        diff = {"k": "Diferencia sin explicar", "val": _money(une), "cls": cls, "tot": True,
+                "sub": status.replace("Atencion", "Atención").replace("Critico", "Crítico")
+                + (f" · {pct:.2f}% del saldo esperado".replace(".", ",") if pct is not None else "")}
     control = [
-        row("Saldo esperado", v.get("expected_cash_balance"), need=False),
-        row("Diferencia (contado − esperado)", v.get("cash_difference"), need=False, tot=True, sign=True),
+        row("Saldo esperado", rc.get("expected_cash", v.get("expected_cash_balance")), need=False),
+        row("Plata contada", rc.get("real_balance"), need=False),
+        gap,
+        diff,
     ]
+    if v.get("opening_from_previous"):
+        caja[7]["sub"] = "no vino de CAJA: es la plata contada del día anterior"
     blocks = [("Viene de CAJA", caja), ("Cargado acá", cargado), ("Gastos", gastos), ("Control de caja", control)]
     return blocks, missing
 
@@ -317,6 +345,10 @@ def register_pora_admin_mobile_routes(app, *, mobile_login_required, mobile_curr
 
         ctx = {"v": v, "caja_rows": [], "check_rows": [], "manual": {}, "reserved_prev": "",
                "saved": bool(msg and not err and request.form.get("action") == "save"),
+               "open_kind": (request.form.get("kind")
+                             if request.method == "POST" and v
+                             and request.form.get("action") in ("add_expense", "del_expense")
+                             and request.form.get("kind") in ("variable", "fixed") else None),
                "sum_blocks": [], "missing": 0,
                "exps": {"variable": [], "fixed": []}, "totals": {"variable": "", "fixed": ""}}
         if v:
