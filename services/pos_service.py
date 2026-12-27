@@ -24,7 +24,55 @@ def ensure_tables() -> None:
     if not _ready["ok"]:
         for model in (PosProduct, PosSale, PosSaleItem, StockEntry, PosCategory, PosImage):
             model.__table__.create(bind=db.engine, checkfirst=True)
+        # Columnas nuevas de pos_sale_item (la tabla ya existe en Render).
+        from sqlalchemy import inspect
+
+        cols = {c["name"] for c in inspect(db.engine).get_columns("pos_sale_item")}
+        with db.engine.begin() as conn:
+            for name in ("real_g", "fixed_amount"):
+                if name not in cols:
+                    conn.exec_driver_sql(f"ALTER TABLE pos_sale_item ADD COLUMN {name} INTEGER")
         _ready["ok"] = True
+
+
+MARGIN_KEY = "pos_margin_g"  # PaySetting: margen en gramos para cobrar el múltiplo de 100 g
+DEFAULT_MARGIN_G = 20
+
+
+def get_margin_g() -> int:
+    from models.attendance import PaySetting
+
+    try:
+        s = db.session.get(PaySetting, MARGIN_KEY)
+    except Exception:  # noqa: BLE001
+        db.session.rollback()
+        return DEFAULT_MARGIN_G
+    try:
+        return max(0, min(int(s.value), 99)) if s and s.value is not None else DEFAULT_MARGIN_G
+    except ValueError:
+        return DEFAULT_MARGIN_G
+
+
+def set_margin_g(v) -> int:
+    from models.attendance import PaySetting
+
+    txt = str(v or "").strip()
+    if not txt.isdigit() or int(txt) > 99:
+        raise ValueError("El margen va de 0 a 99 gramos.")
+    s = db.session.get(PaySetting, MARGIN_KEY)
+    if s is None:
+        db.session.add(PaySetting(key=MARGIN_KEY, value=txt))
+    else:
+        s.value = txt
+    db.session.commit()
+    return int(txt)
+
+
+def charged_grams(real_g: int, margin_g: int) -> int:
+    """Si pasa del múltiplo de 100 g por hasta `margin_g` gramos, se cobra el múltiplo. Nunca se cobra de más."""
+    if real_g >= 100 and real_g % 100 <= margin_g:
+        return real_g - real_g % 100
+    return real_g
 
 
 DEFAULT_CATEGORIES = [
@@ -238,6 +286,7 @@ def create_sale(payload: dict, seller: str, today: date) -> PosSale:
     db.session.add(sale)
     db.session.flush()
     total = 0
+    margin = get_margin_g()
     for ln in lines[:60]:
         p = db.session.get(PosProduct, int(ln.get("product_id") or 0))
         if p is None or not p.is_active:
@@ -245,18 +294,36 @@ def create_sale(payload: dict, seller: str, today: date) -> PosSale:
         unit_price = price_for(p, channel)
         if unit_price is None:
             raise ValueError(f"{p.name} no tiene precio para {CHANNELS[channel]}.")
+        real_g = fixed = None
         if p.unit == "KG":
-            grams = int(ln.get("weight_g") or 0)
-            if grams <= 0 or grams > 30000:
-                raise ValueError(f"Falta el peso de {p.name}.")
-            qty, amount = 1, int(round(unit_price * grams / 1000))
+            fixed = int(ln.get("amount") or 0) or None
+            real_g = int(ln.get("real_g") or 0) or None
+            if real_g is not None and not (0 < real_g <= 30000):
+                raise ValueError(f"El peso de {p.name} no es válido.")
+            if fixed is not None:
+                # Venta por importe ("dame $ 4.000"): se cobra justo, los gramos son los que corresponden.
+                if fixed < 100 or fixed > 1_000_000:
+                    raise ValueError(f"El importe de {p.name} no es válido.")
+                grams, amount = max(1, int(round(fixed * 1000 / unit_price))), fixed
+            else:
+                asked = int(ln.get("weight_g") or 0)
+                if real_g:
+                    # "Peso redondo" puede cobrar menos que el margen; nunca más que lo que pesó.
+                    grams = asked if 0 < asked <= real_g else charged_grams(real_g, margin)
+                else:
+                    grams = asked
+                if grams <= 0 or grams > 30000:
+                    raise ValueError(f"Falta el peso de {p.name}.")
+                amount = int(round(unit_price * grams / 1000))
+            qty = 1
         else:
             grams = None
             qty = max(1, min(int(ln.get("qty") or 1), 999))
             amount = unit_price * qty
         db.session.add(PosSaleItem(sale_id=sale.id, product_id=p.id, name=p.name, qty=qty, weight_g=grams,
                                    manual_weight=bool(ln.get("manual")) if grams else False,
-                                   unit_price=unit_price, unit_cost=p.cost, total=amount))
+                                   unit_price=unit_price, unit_cost=p.cost, total=amount,
+                                   real_g=real_g, fixed_amount=fixed))
         total += amount
     sale.total = total
     db.session.commit()
@@ -333,7 +400,13 @@ def sales_report(day: date) -> dict:
         r["total"] += s.total
         by_turn["MORNING" if _hour_local(s.created_at) < 14 else "AFTERNOON"] += s.total
     prods, cost_total, cost_missing, manual = {}, 0, 0, 0
+    gift_g, gift_value, by_amount = 0, 0, 0
     for it in items:
+        if it.real_g and it.weight_g and it.real_g > it.weight_g:
+            gift_g += it.real_g - it.weight_g
+            gift_value += round(it.unit_price * (it.real_g - it.weight_g) / 1000)
+        if it.fixed_amount:
+            by_amount += 1
         r = prods.setdefault(it.name, {"qty": 0, "g": 0, "total": 0, "cost": 0})
         r["total"] += it.total
         if it.weight_g:
@@ -362,6 +435,7 @@ def sales_report(day: date) -> dict:
         "by_payment": by_pay, "by_channel": by_chan, "by_seller": by_seller, "by_turn": by_turn,
         "products": sorted(prods.items(), key=lambda kv: -kv[1]["total"]),
         "cost": cost_total, "cost_missing": cost_missing, "manual_weights": manual,
+        "gift_g": gift_g, "gift_value": gift_value, "by_amount": by_amount,
         "voided": [s for s in sales if s.status != "OK"],
         "caja": caja, "has_caja": bool(shifts),
     }
