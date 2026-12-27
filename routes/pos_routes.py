@@ -227,6 +227,13 @@ POS_HTML = r"""
   <input type="range" id="crop-zoom" min="1" max="3" step="0.01" value="1" style="width:100%;margin-top:10px;">
   <div class="mrow"><button class="btn2" type="button" id="crop-cancel">Cancelar</button><button class="btn" type="button" id="crop-ok">Guardar foto</button></div>
 </div></div>
+<div class="modal" id="w-modal"><div class="mbox" style="text-align:center;">
+  <h3 id="wm-title"></h3>
+  <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;">
+    <button class="btn" type="button" id="wm-real" style="padding:14px 6px;font-size:16px;"></button>
+    <button class="btn" type="button" id="wm-round" style="padding:14px 6px;font-size:16px;"></button></div>
+  <div class="mrow" style="justify-content:center;"><button class="btn2" type="button" id="wm-x">Volver a pesar</button></div>
+</div></div>
 <div class="modal" id="price-modal"><div class="mbox">
   <h3 id="pm-name"></h3>
   <label><span id="pm-l1">Precio local</span><input type="text" id="pm-price" inputmode="numeric"></label>
@@ -425,6 +432,13 @@ function add(id, extra){ const p=byId[id]; if(!p) return; const cart=T().cart;
   else { const l=cart.find(x=>x.product_id===id); if(l) l.qty++; else cart.push({product_id:id, qty:1}); }
   render(); say('+ '+p.name+' ('+T().name+')', true); $('scan').focus();
 }
+function askWeight(pid, g, done){ const p=byId[pid], pr=priceOf(p)||0, r=g-g%100, m=$('w-modal');
+  $('wm-title').textContent=`${shortName(p)} ${gtxt(g)}`;
+  $('wm-real').innerHTML=`Peso real<br><b>${money(pr*g/1000)}</b>`;
+  $('wm-round').innerHTML=`Peso redondo (${gtxt(r)})<br><b>${money(pr*r/1000)}</b>`;
+  const close=()=>m.classList.remove('on');
+  $('wm-real').onclick=()=>{ close(); done(g); }; $('wm-round').onclick=()=>{ close(); done(r); }; $('wm-x').onclick=close;
+  m.classList.add('on'); }
 function fillHint(){ const inp=$('amount-in'), out=$('fillh'); if(!inp||!out) return;
   const amt=parseInt((inp.value||'').replace(/\D/g,''),10), c=CATS[curCat];
   $('byamt').classList.toggle('on', amt>0);
@@ -456,17 +470,15 @@ document.addEventListener('click', e=>{
       $('amount-in').value=''; fillHint(); presetG=0;
       add(+k.dataset.kg, {amount: amt, real_g: grams>0 ? grams : null}); return; }
     if(!(grams>0)){ say('No hay peso. Poné el producto en la balanza o elegí los gramos.', false); return; }
-    if(!manual && overMargin(grams) &&
-       !confirm(`${shortName(byId[+k.dataset.kg])} ${gtxt(grams)}: pasa ${grams%100} g del margen de ${MARGIN_G} g.\n\n`+
-       `Si el cliente lo acepta así, COBRÁ ${money((priceOf(byId[+k.dataset.kg])||0)*grams/1000)}.\n`+
-       `(Con ${toTake(grams)} chipá menos serían ${money((priceOf(byId[+k.dataset.kg])||0)*chargeG(grams - grams%100)/1000)}.)\n\n`+
-       `Aceptar = se cobra ${gtxt(grams)} · Cancelar = sacan chipá y vuelven a pesar`)) return;
-    if(fromPes>=0){ pesadas.splice(fromPes,1); pesSel=0; renderPes(); }
-    else if(!manual){ heldG=0; usedLive=true; }  // ya se usó: no la guardes otra vez al sacarla
-    presetG=0; if($('manual-g')) $('manual-g').value='';
-    add(+k.dataset.kg, manual ? {weight_g: grams, manual} : {weight_g: chargeG(grams), real_g: grams});
-    const lp=byId[+k.dataset.kg], cg=manual?grams:chargeG(grams);
-    say(`+ ${shortName(lp)} ${gtxt(cg)} = ${money((priceOf(lp)||0)*cg/1000)}`, true); return; }
+    const pid=+k.dataset.kg;
+    const commit=(cg)=>{
+      if(fromPes>=0){ pesadas.splice(fromPes,1); pesSel=0; renderPes(); }
+      else if(!manual){ heldG=0; usedLive=true; }  // ya se usó: no la guardes otra vez al sacarla
+      presetG=0; if($('manual-g')) $('manual-g').value='';
+      add(pid, manual ? {weight_g: grams, manual} : {weight_g: cg, real_g: grams});
+      say(`+ ${shortName(byId[pid])} ${gtxt(cg)} = ${money((priceOf(byId[pid])||0)*cg/1000)}`, true); };
+    if(!manual && overMargin(grams)){ askWeight(pid, grams, commit); return; }
+    commit(manual ? grams : chargeG(grams)); return; }
   const rm=e.target.closest('[data-rm]'); if(rm){ T().cart.splice(+rm.dataset.rm,1); render(); return; }
   const q=e.target.closest('[data-q]'); if(q){ const l=T().cart[+q.dataset.q]; l.qty+=(+q.dataset.d); if(l.qty<1) T().cart.splice(+q.dataset.q,1); render(); return; }
   const ch=e.target.closest('[data-ch]'); if(ch){ T().channel=ch.dataset.ch; render(); }

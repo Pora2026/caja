@@ -306,7 +306,12 @@ def create_sale(payload: dict, seller: str, today: date) -> PosSale:
                     raise ValueError(f"El importe de {p.name} no es válido.")
                 grams, amount = max(1, int(round(fixed * 1000 / unit_price))), fixed
             else:
-                grams = charged_grams(real_g, margin) if real_g else int(ln.get("weight_g") or 0)
+                asked = int(ln.get("weight_g") or 0)
+                if real_g:
+                    # "Peso redondo" puede cobrar menos que el margen; nunca más que lo que pesó.
+                    grams = asked if 0 < asked <= real_g else charged_grams(real_g, margin)
+                else:
+                    grams = asked
                 if grams <= 0 or grams > 30000:
                     raise ValueError(f"Falta el peso de {p.name}.")
                 amount = int(round(unit_price * grams / 1000))

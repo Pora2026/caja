@@ -112,8 +112,15 @@ with app.app_context():
 # Margen de 20 g: 312 g se cobra 300 g; 321 g se cobra lo real; 290 g lo real
 for real, cobra in ((312, 300), (321, 321), (290, 290), (95, 95)):
     j = c.post("/ventas/api/venta", json={"channel": "LOCAL", "payment": "EFECTIVO",
-                                          "items": [{"product_id": ids[0], "weight_g": real, "real_g": real}]}).get_json()
+                                          "items": [{"product_id": ids[0], "real_g": real}]}).get_json()
     assert j["ok"] and j["total"] == round(27000 * cobra / 1000), (real, j)
+# Peso redondo elegido a mano: 330 g se cobra 300 g; nunca más que lo pesado
+j = c.post("/ventas/api/venta", json={"channel": "LOCAL", "payment": "EFECTIVO",
+                                      "items": [{"product_id": ids[0], "weight_g": 300, "real_g": 330}]}).get_json()
+assert j["ok"] and j["total"] == 8100, j
+j = c.post("/ventas/api/venta", json={"channel": "LOCAL", "payment": "EFECTIVO",
+                                      "items": [{"product_id": ids[0], "weight_g": 400, "real_g": 330}]}).get_json()
+assert j["ok"] and j["total"] == round(27000 * 0.33), j
 # Por importe: "dame $ 4.000"
 j = c.post("/ventas/api/venta", json={"channel": "LOCAL", "payment": "MP",
                                       "items": [{"product_id": ids[0], "amount": 4000, "real_g": 151}]}).get_json()
@@ -127,7 +134,7 @@ assert "Margen guardado: 15 g" in t
 assert "const MARGIN_G = 15;" in c.get("/ventas").get_data(as_text=True)
 c.post("/ventas/productos", data={"action": "margin", "margin": "20"})
 rep = c.get("/ventas/resumen").get_data(as_text=True)
-assert "Gramos de regalo" in rep and "<b>15 g</b>" in rep and "1 venta(s) de chipá por importe" in rep, rep[-900:]
+assert "Gramos de regalo" in rep and "<b>45 g</b>" in rep and "1 venta(s) de chipá por importe" in rep, rep[-900:]
 
 # Favoritos con la estrella
 assert c.post("/ventas/api/favorito", json={"id": ids[1]}).get_json()["on"] is True
