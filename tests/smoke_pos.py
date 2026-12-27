@@ -109,10 +109,28 @@ j = c.post("/ventas/api/venta", json={"channel": "LOCAL", "payment": "MP", "sell
 with app.app_context():
     assert A.db.session.get(PosSale, j["id"]).seller == other
 
-# Por ahora solo el admin
+# Favoritos con la estrella
+assert c.post("/ventas/api/favorito", json={"id": ids[1]}).get_json()["on"] is True
+with app.app_context():
+    assert A.db.session.get(PosProduct, ids[1]).quick
+assert c.post("/ventas/api/favorito", json={"id": ids[1]}).get_json()["on"] is False
+page = c.get("/ventas").get_data(as_text=True)
+assert "Favoritos" in page and "data-fav" in page and '"fav": false' in page
+# Precio desde la pantalla de venta
+j = c.post("/ventas/api/precio", json={"id": ids[1], "price": "3.000", "price_apps": ""}).get_json()
+assert j["ok"] and j["price"] == 3000 and j["price_apps"] is None, j
+assert not c.post("/ventas/api/precio", json={"id": ids[1], "price": "", "price_apps": ""}).get_json()["ok"]
+# Resumen del día contra el cierre de caja
+rep = c.get("/ventas/resumen").get_data(as_text=True)
+assert "Resumen de ventas" in rep and "Ventas contra cierre de caja" in rep and "Chipá clásico" in rep, rep[:400]
+assert "Anuladas" in rep and "Por vendedor" in rep
+
+# Abierto a todos por defecto; el admin lo puede cerrar
 e = app.test_client()
 with e.session_transaction() as s2:
     s2["user_id"] = uid
+assert e.get("/ventas").status_code == 200
+c.post("/ventas/productos", data={"action": "public"})
 assert e.get("/ventas").status_code == 302
 assert e.post("/ventas/api/venta", json={}).status_code == 403
 assert "Ventas</p>" not in e.get("/").get_data(as_text=True) and "Ventas</p>" in c.get("/").get_data(as_text=True)
