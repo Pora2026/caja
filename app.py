@@ -947,6 +947,17 @@ M_MENU_HTML = """
       {% endif %}
     </section>
     {% endif %}
+
+    {# ---------------- ADMIN (sólo admin) ---------------- #}
+    {% if u.role == 'admin' %}
+    <section class="tab" id="t-admin" data-title="💼 Admin">
+      <div class="sec">Carga en PORÁ</div>
+      <div class="tiles">
+        <a class="tile wide" style="--k:#0ea5e9" href="{{ url_for('m_pora_day') }}"><i>💼</i>Cargar el día en PORÁ<small>ganancia real, BNA, saldos y gastos</small></a>
+      </div>
+      <div class="muted" style="margin-top:10px;">Lo de los turnos lo manda CAJA solo, al cerrar. Acá se completa lo demás.</div>
+    </section>
+    {% endif %}
   </div>
 
   <nav class="bar" id="bar">
@@ -954,6 +965,7 @@ M_MENU_HTML = """
     {% if show_stock %}<a href="#produccion" data-t="produccion"><i>🥖</i>Producción</a>{% endif %}
     <a href="#yo" data-t="yo"><i>👤</i>Yo</a>
     {% if is_manager or u.role == 'admin' %}<a href="#super" data-t="super"><i>⭐</i>Supervisor{% if (cons_pending or 0) + (pending or 0) %} 🔴{% endif %}</a>{% endif %}
+    {% if u.role == 'admin' %}<a href="#admin" data-t="admin"><i>💼</i>Admin</a>{% endif %}
   </nav>
   <script>
   (function(){
@@ -1309,6 +1321,10 @@ register_pos_mobile_routes(app, mobile_login_required=mobile_login_required, mob
 register_production_routes(app, login_required=login_required, current_user=current_user, BASE_CSS=BASE_CSS)
 register_production_mobile_routes(app, mobile_login_required=mobile_login_required, mobile_current_user=mobile_current_user,
                                   MOBILE_BASE_CSS=MOBILE_BASE_CSS)
+
+from routes.pora_admin_mobile_routes import register_pora_admin_mobile_routes  # noqa: E402
+register_pora_admin_mobile_routes(app, mobile_login_required=mobile_login_required,
+                                  mobile_current_user=mobile_current_user, MOBILE_BASE_CSS=MOBILE_BASE_CSS)
 
 from routes.access_routes import register_access_routes  # noqa: E402
 register_access_routes(app, current_user=current_user, mobile_current_user=mobile_current_user,

@@ -130,6 +130,7 @@ class CajaPoraSyncService:
             + int(afternoon.sales_mp or 0),
             "daily_cash_withdrawn": int(morning.sales_cash or 0)
             + int(afternoon.sales_cash or 0),
+            "cash_opening_balance": int(morning.opening_cash or 0),
             "operating_cash_balance": int(afternoon_close.ending_cash or 0),
         }
 
