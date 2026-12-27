@@ -97,3 +97,5 @@ class PosSaleItem(db.Model):
     unit_price = db.Column(db.Integer, nullable=False)  # por unidad o por kilo, según el canal
     unit_cost = db.Column(db.Integer)
     total = db.Column(db.Integer, nullable=False)
+    real_g = db.Column(db.Integer)        # lo que pesó la balanza (weight_g es lo que se cobró)
+    fixed_amount = db.Column(db.Integer)  # venta por importe: "dame $ 4.000"

@@ -32,7 +32,9 @@ from services.pos_service import (
     internal_barcode,
     load_seed,
     price_for,
+    get_margin_g,
     sales_report,
+    set_margin_g,
     set_prices,
     toggle_favorite,
     void_sale,
@@ -123,6 +125,13 @@ POS_HTML = r"""
   .pes button{border:2px solid #d97706;background:#fff7ed;border-radius:10px;padding:6px 10px;font-size:15px;font-weight:800;cursor:pointer;}
   .pes button.sel{background:#d97706;color:#fff;}
   .pes button i{font-style:normal;font-weight:400;margin-left:6px;opacity:.7;}
+  .pes button small{font-weight:600;font-size:12px;margin-left:4px;}
+  .whint{font-size:14px;font-weight:700;margin-left:10px;vertical-align:middle;}
+  .whint.ok{color:#1d7a46;} .whint.bad{color:#b42318;}
+  .byamt{display:flex;gap:6px;align-items:center;flex-wrap:wrap;margin-top:6px;font-size:13px;}
+  .byamt input{width:110px;padding:5px;font-size:15px;font-weight:700;}
+  .byamt.on input{border:2px solid #1f5fa8;background:#eef5ff;}
+  .fillh{color:#1f5fa8;font-weight:700;}
   .fav{position:absolute;top:3px;left:4px;z-index:3;border:0;background:transparent;font-size:18px;line-height:1;cursor:pointer;
        color:#c9c9c9;padding:2px;text-shadow:0 0 2px #fff;}
   .fav.on{color:#f59e0b;} .fav:hover{transform:scale(1.15);}
@@ -159,7 +168,7 @@ POS_HTML = r"""
   <div class="panel">
     <div class="scale">
       <div><b>Balanza</b> <span id="sc-state"><span class="dot" id="sc-dot"></span>sin conectar</span>
-        <span class="weight" id="weight">0 g</span></div>
+        <span class="weight" id="weight">0 g</span><span class="whint" id="whint"></span></div>
       <div>
         <select id="baud" title="Velocidad del puerto"><option>9600</option><option>4800</option><option>2400</option><option>19200</option></select>
         <button class="btn" type="button" id="sc-connect">Conectar balanza</button>
@@ -233,6 +242,13 @@ const ME = {{ me_json|safe }};
 const byId = {}; PRODUCTS.forEach(p => byId[p.id] = p);
 const CATS = {{ cats_json|safe }};
 const PHOTO_URL = {{ photo_url_json|safe }}, PHOTO_API = {{ photo_api_json|safe }};
+const MARGIN_G = {{ margin_g }};
+// Margen: si pasa del múltiplo de 100 g por hasta MARGIN_G gramos, se cobra el múltiplo. Nunca se cobra de más.
+const chargeG = g => (g>=100 && g%100<=MARGIN_G) ? g-g%100 : g;
+// Pasa el margen pero está más cerca del múltiplo de abajo: conviene sacar chipá.
+const overMargin = g => g>=100 && g%100>MARGIN_G && g%100<=50;
+const toTake = g => Math.max(1, Math.round((g%100)/16));
+const gtxt = g => Math.round(g).toLocaleString('es-AR')+' g';
 const $ = id => document.getElementById(id);
 const esc = s => String(s).replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
 const imgOf = (kind, id, v) => `${PHOTO_URL}/${kind}/${id}?v=${v}`;
@@ -278,6 +294,8 @@ function showCat(i){
   if(c.kg.length){
     h+=`<div class="grams">Sin balanza: ${[100,200,300,400,500].map(g=>`<button type="button" data-g="${g}" class="${presetG===g?'sel':''}">${g} g</button>`).join('')}
         <input id="manual-g" inputmode="numeric" placeholder="otro"> g</div>
+        <div class="byamt" id="byamt">💲 Por importe: $ <input id="amount-in" inputmode="numeric" placeholder="ej. 4000">
+          <span class="fillh" id="fillh"></span></div>
         <div class="muted" style="margin:4px 0 8px;">Poné el chipá en la balanza y tocá el tipo. Sin balanza, elegí los gramos y después el tipo.</div>
         <div class="items">${c.kg.map(id=>byId[id]?tile(byId[id], c, 'data-kg', true):'').join('')}</div>`;
   }
@@ -371,7 +389,9 @@ function persist(){ localStorage.setItem('pos_tabs', JSON.stringify({tabs, cur, 
 let weightG = 0, scaleOn = false, presetG = 0;
 function priceOf(p, ch){ ch = ch || T().channel; return ch==='PEDIDOSYA'||ch==='RAPPI' ? p.price_apps : (ch==='MAYORISTA' ? (p.price_wholesale||p.price) : p.price); }
 function say(t, ok){ const m=$('msg'); m.textContent=t; m.className='msg '+(ok?'ok':'err'); if(ok){setTimeout(()=>{if(m.textContent===t)m.textContent='';},2500);} }
-function lineTotal(l, ch){ const p=byId[l.product_id], pr=priceOf(p, ch); if(pr==null) return null; return p.unit==='KG' ? pr*l.weight_g/1000 : pr*l.qty; }
+function lineTotal(l, ch){ const p=byId[l.product_id], pr=priceOf(p, ch); if(pr==null) return null;
+  if(p.unit==='KG' && l.amount) return l.amount;
+  return p.unit==='KG' ? pr*l.weight_g/1000 : pr*l.qty; }
 function tabTotal(t){ return t.cart.reduce((a,l)=>a+(lineTotal(l, t.channel)||0),0); }
 function renderTabs(){
   const box=$('tabs'); box.innerHTML='';
@@ -388,7 +408,9 @@ function render(){
   const tb=$('cart'); tb.innerHTML=''; let total=0, missing=false;
   t.cart.forEach((l,i)=>{
     const p=byId[l.product_id], lt=lineTotal(l); if(lt==null) missing=true; else total+=lt;
-    const what = p.unit==='KG' ? `${p.name} ${l.weight_g} g${l.manual?' ✍':''}` : p.name;
+    const what = p.unit!=='KG' ? p.name
+      : l.amount ? `${p.name} por ${money(l.amount)}${l.real_g?` (pesó ${gtxt(l.real_g)})`:''}`
+      : `${p.name} ${gtxt(l.weight_g)}${l.real_g && l.real_g!==l.weight_g ? ` <span class="muted">(pesó ${gtxt(l.real_g)})</span>` : ''}${l.manual?' ✍':''}`;
     const qty = p.unit==='KG' ? '' : `<button data-q="${i}" data-d="-1">−</button> ${l.qty} <button data-q="${i}" data-d="1">+</button>`;
     tb.insertAdjacentHTML('beforeend', `<tr><td>${what}</td><td class="r">${qty}</td><td class="r">${lt==null?'sin precio':money(lt)}</td><td><button data-rm="${i}">✕</button></td></tr>`);
   });
@@ -403,6 +425,12 @@ function add(id, extra){ const p=byId[id]; if(!p) return; const cart=T().cart;
   else { const l=cart.find(x=>x.product_id===id); if(l) l.qty++; else cart.push({product_id:id, qty:1}); }
   render(); say('+ '+p.name+' ('+T().name+')', true); $('scan').focus();
 }
+function fillHint(){ const inp=$('amount-in'), out=$('fillh'); if(!inp||!out) return;
+  const amt=parseInt((inp.value||'').replace(/\D/g,''),10), c=CATS[curCat];
+  $('byamt').classList.toggle('on', amt>0);
+  if(!(amt>0) || !c){ out.textContent=''; return; }
+  out.textContent='Llená hasta: '+c.kg.map(id=>byId[id]).filter(p=>p&&priceOf(p)).map(p=>`${shortName(p)} ${gtxt(amt*1000/priceOf(p))}`).join(' · ')+'. Después tocá el tipo.'; }
+document.addEventListener('input', e=>{ if(e.target && e.target.id==='amount-in') fillHint(); });
 function setPreset(g){ presetG=g; document.querySelectorAll('[data-g]').forEach(b=>b.classList.toggle('sel', +b.dataset.g===g)); }
 document.addEventListener('click', e=>{
   const xp=e.target.closest('[data-xp]'); if(xp){ e.stopPropagation(); const [kind,id]=xp.dataset.xp.split(':');
@@ -420,10 +448,20 @@ document.addEventListener('click', e=>{
     if(typed>0){ grams=typed; manual=true; }
     else if(presetG>0){ grams=presetG; manual=true; }
     else if(pesadas.length){ fromPes=Math.min(pesSel, pesadas.length-1); grams=pesadas[fromPes]; }
+    const amt=parseInt((($('amount-in')||{}).value||'').replace(/\D/g,''),10);
+    if(amt>0){
+      // Venta por importe: se cobra justo; si hay pesada o peso en la balanza, se guarda para control.
+      if(manual){ grams=0; fromPes=-1; }
+      if(fromPes>=0){ pesadas.splice(fromPes,1); pesSel=0; renderPes(); } else if(grams>0){ heldG=0; usedLive=true; }
+      $('amount-in').value=''; fillHint(); presetG=0;
+      add(+k.dataset.kg, {amount: amt, real_g: grams>0 ? grams : null}); return; }
     if(!(grams>0)){ say('No hay peso. Poné el producto en la balanza o elegí los gramos.', false); return; }
+    if(!manual && overMargin(grams) &&
+       !confirm(`${gtxt(grams)}: pasa ${grams%100} g del margen de ${MARGIN_G} g.\n\nLo ideal es sacar ${toTake(grams)} chipá y volver a pesar.\n¿Cobrar igual ${gtxt(grams)}?`)) return;
     if(fromPes>=0){ pesadas.splice(fromPes,1); pesSel=0; renderPes(); }
     else if(!manual){ heldG=0; usedLive=true; }  // ya se usó: no la guardes otra vez al sacarla
-    presetG=0; if($('manual-g')) $('manual-g').value=''; add(+k.dataset.kg, {weight_g: grams, manual}); return; }
+    presetG=0; if($('manual-g')) $('manual-g').value='';
+    add(+k.dataset.kg, manual ? {weight_g: grams, manual} : {weight_g: chargeG(grams), real_g: grams}); return; }
   const rm=e.target.closest('[data-rm]'); if(rm){ T().cart.splice(+rm.dataset.rm,1); render(); return; }
   const q=e.target.closest('[data-q]'); if(q){ const l=T().cart[+q.dataset.q]; l.qty+=(+q.dataset.d); if(l.qty<1) T().cart.splice(+q.dataset.q,1); render(); return; }
   const ch=e.target.closest('[data-ch]'); if(ch){ T().channel=ch.dataset.ch; render(); }
@@ -476,7 +514,7 @@ let pesadas=[], pesSel=0, lastG=0, steadySince=0, heldG=0, usedLive=false;
 const ZERO_G=10, MIN_G=20, STEADY_MS=600;
 function renderPes(){ const b=$('pes'); if(!b) return;
   if(pesSel>=pesadas.length) pesSel=0;
-  b.innerHTML = pesadas.length ? 'Pesadas: '+pesadas.map((g,i)=>`<button type="button" data-pes="${i}" class="${i===pesSel?'sel':''}">${g.toLocaleString('es-AR')} g<i data-pesx="${i}">✕</i></button>`).join('')+
+  b.innerHTML = pesadas.length ? 'Pesadas: '+pesadas.map((g,i)=>`<button type="button" data-pes="${i}" class="${i===pesSel?'sel':''}">${g.toLocaleString('es-AR')} g${chargeG(g)!==g?`<small>→ ${chargeG(g)}</small>`:''}${overMargin(g)?'<small>⚠</small>':''}<i data-pesx="${i}">✕</i></button>`).join('')+
     '<span class="muted">Tocá el tipo de chipá para cargar la marcada.</span>' : ''; }
 function showWeight(kg){
   const g=Math.round(kg*1000), now=Date.now();
@@ -485,7 +523,11 @@ function showWeight(kg){
   if(g<=ZERO_G && usedLive){ usedLive=false; heldG=0; }
   if(g>=MIN_G && usedLive && now-steadySince>=STEADY_MS) heldG=0;
   if(g<=ZERO_G && heldG>=MIN_G){ pesadas.push(heldG); heldG=0; renderPes(); say('Pesada guardada: '+pesadas[pesadas.length-1].toLocaleString('es-AR')+' g', true); }
-  weightG=g; $('weight').textContent=g.toLocaleString('es-AR')+' g'; }
+  weightG=g; $('weight').textContent=g.toLocaleString('es-AR')+' g';
+  const h=$('whint'); if(h){ if(g<MIN_G){ h.textContent=''; h.className='whint'; }
+    else if(overMargin(g)){ h.textContent=`⚠ Pasa ${g%100} g: sacá ${toTake(g)} chipá`; h.className='whint bad'; }
+    else if(chargeG(g)!==g){ h.textContent=`✔ Se cobra ${gtxt(chargeG(g))}`; h.className='whint ok'; }
+    else { h.textContent=''; h.className='whint'; } } }
 async function openPort(p){
   port=p; await port.open({baudRate:+$('baud').value, dataBits:8, stopBits:1, parity:'none'});
   localStorage.setItem('pos_baud', $('baud').value);
@@ -583,6 +625,8 @@ REPORT_HTML = """
   {% if not r.products %}<tr><td colspan="5" class="muted">Sin ventas ese día.</td></tr>{% endif %}
 </table>
 {% if r.manual_weights %}<div class="muted">✍ {{ r.manual_weights }} línea(s) con peso tipeado a mano, sin balanza.</div>{% endif %}
+<div class="muted">🎁 Gramos de regalo por el margen: <b>{{ '{:,}'.format(r.gift_g).replace(',', '.') }} g</b> ({{ money(r.gift_value) }} a precio de venta).
+  {% if r.by_amount %}· 💲 {{ r.by_amount }} venta(s) de chipá por importe.{% endif %}</div>
 
 {% if r.voided %}<h3>Anuladas</h3>
 <table class="t"><tr><th>Hora</th><th>Vendedor</th><th class="r">Total</th><th>Anuló</th><th>Motivo</th></tr>
@@ -613,6 +657,11 @@ PRODUCTS_HTML = """
   <label><input type="checkbox" name="on" value="1" {% if public %}checked{% endif %} onchange="this.form.submit()">
   Mostrar Ventas y Stock a supervisores y colaboradores</label>
   <span class="muted">{{ 'Hoy lo ven todos.' if public else 'Hoy lo ves solo vos.' }}</span></form>{% endif %}
+<form method="post" class="box" style="margin:8px 0;"><input type="hidden" name="action" value="margin">
+  <b>Margen del chipá por peso:</b> <input name="margin" value="{{ margin_g }}" size="3" inputmode="numeric"> g
+  <button class="btn">Guardar</button>
+  <div class="muted">Si la bolsa pasa del múltiplo de 100 g por hasta este margen, se cobra el múltiplo (ej.: 312 g se cobra 300 g).
+  Si pasa más, el programa avisa "sacá 1 chipá". Nunca se cobra de más. Un chipá pesa unos 16 g.</div></form>
 <h3>Categorías de la pantalla de venta</h3>
 <div class="muted">Cada botón muestra los productos de las categorías que escribas en "Muestra", separadas por coma, en ese orden.
   La foto se ve en el botón. Sin foto, se ve el emoji con el color.</div>
@@ -915,6 +964,7 @@ def register_pos_routes(app, *, login_required, current_user, BASE_CSS):
             photo_url_json=json.dumps(url_for("pos_index") + "/foto"),
             photo_api_json=json.dumps(url_for("pos_api_photo")),
             fav_api_json=json.dumps(url_for("pos_api_fav")), price_api_json=json.dumps(url_for("pos_api_price")),
+            margin_g=get_margin_g(),
         )
 
     @app.route("/ventas/foto/<kind>/<int:ref_id>", endpoint="pos_photo")
@@ -1041,7 +1091,9 @@ def register_pos_routes(app, *, login_required, current_user, BASE_CSS):
         if request.method == "POST":
             action = request.form.get("action") or ""
             try:
-                if action == "public":
+                if action == "margin":
+                    msg = f"Margen guardado: {set_margin_g(request.form.get('margin'))} g."
+                elif action == "public":
                     if me.role != "admin":
                         raise ValueError("Solo el admin cambia esto.")
                     set_public(bool(request.form.get("on")))
@@ -1124,7 +1176,7 @@ def register_pos_routes(app, *, login_required, current_user, BASE_CSS):
                      "is_active": c.is_active, "img": cimg.get(c.id)} for c in cat_objs]
         cats = sorted({p.category for p in rows} | {m for c in cat_objs for m in members_of(c)})
         return render_template_string(PRODUCTS_HTML, base_css=BASE_CSS, rows=rows, categories=cats, msg=msg, err=err,
-                                      public=is_public(), is_admin=(me.role == "admin"), stock_units=STOCK_UNITS,
+                                      public=is_public(), is_admin=(me.role == "admin"), stock_units=STOCK_UNITS, margin_g=get_margin_g(),
                                       cat_rows=cat_rows, pimg=image_versions("prod"))
 
     @app.route("/ventas/stock", methods=["GET", "POST"], endpoint="pos_stock")
