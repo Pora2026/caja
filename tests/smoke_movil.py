@@ -75,7 +75,8 @@ t = pc.post("/ventas/conteo", data={"action": "supplies", "name_new": "Aceite", 
 assert "Lista guardada" in t and "Aceite" in t
 assert "Merma" in pc.get("/ventas").get_data(as_text=True)
 
-# Colaborador: sin Producción mientras no se abra a todos
+# Colaborador: sin Producción si el admin cierra Ventas y Stock
+pc.post("/ventas/productos", data={"action": "public"})
 c = app.test_client()
 with c.session_transaction() as s:
     s[A.MOBILE_SESSION_KEY] = uid

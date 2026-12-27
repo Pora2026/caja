@@ -173,7 +173,8 @@ def is_public() -> bool:
     except Exception:  # noqa: BLE001
         db.session.rollback()
         return False
-    return bool(s and s.value == "1")
+    # Desde el 27/12/2026 Ventas queda abierto a todos salvo que el admin lo apague.
+    return s is None or s.value != "0"
 
 
 def set_public(on: bool) -> None:
@@ -269,6 +270,101 @@ def day_summary(day: date) -> dict:
     for s in sales:
         by_pay[s.payment] = by_pay.get(s.payment, 0) + int(s.total or 0)
     return {"count": len(sales), "total": sum(by_pay.values()), "by_payment": by_pay}
+
+
+def toggle_favorite(product_id: int) -> bool:
+    ensure_tables()
+    p = db.session.get(PosProduct, int(product_id or 0))
+    if p is None:
+        raise ValueError("Ese producto no existe.")
+    p.quick = not bool(p.quick)
+    db.session.commit()
+    return bool(p.quick)
+
+
+def _price_or_none(v, field: str):
+    if v is None or str(v).strip() == "":
+        return None
+    txt = str(v).replace("$", "").replace(".", "").replace(" ", "").strip()
+    if not txt.isdigit() or int(txt) > 10_000_000:
+        raise ValueError(f"El {field} no es un número válido.")
+    return int(txt)
+
+
+def set_prices(product_id: int, price, price_apps, cost=None) -> PosProduct:
+    """Cambia precios desde la pantalla de venta. Para productos por kilo, el precio va por kilo."""
+    ensure_tables()
+    p = db.session.get(PosProduct, int(product_id or 0))
+    if p is None:
+        raise ValueError("Ese producto no existe.")
+    local = _price_or_none(price, "precio local")
+    if local is None or local <= 0:
+        raise ValueError("El precio local es obligatorio.")
+    p.price = local
+    p.price_apps = _price_or_none(price_apps, "precio de PedidosYa/Rappi")
+    if cost is not None:
+        p.cost = _price_or_none(cost, "costo")
+    db.session.commit()
+    return p
+
+
+def _hour_local(dt: datetime | None) -> int:
+    from datetime import timedelta
+
+    return (dt - timedelta(hours=3)).hour if dt else 0
+
+
+def sales_report(day: date) -> dict:
+    """Informe de ventas del día, para comparar con el cierre de caja (todavía no lo reemplaza)."""
+    ensure_tables()
+    from models.caja import Shift
+
+    sales = PosSale.query.filter_by(day=day).order_by(PosSale.created_at.asc()).all()
+    ok = [s for s in sales if s.status == "OK"]
+    ids = [s.id for s in ok]
+    items = PosSaleItem.query.filter(PosSaleItem.sale_id.in_(ids)).all() if ids else []
+    by_pay = {k: 0 for k in PAYMENTS}
+    by_chan, by_seller, by_turn = {}, {}, {"MORNING": 0, "AFTERNOON": 0}
+    for s in ok:
+        by_pay[s.payment] = by_pay.get(s.payment, 0) + s.total
+        by_chan[s.channel] = by_chan.get(s.channel, 0) + s.total
+        r = by_seller.setdefault(s.seller or "-", {"n": 0, "total": 0})
+        r["n"] += 1
+        r["total"] += s.total
+        by_turn["MORNING" if _hour_local(s.created_at) < 14 else "AFTERNOON"] += s.total
+    prods, cost_total, cost_missing, manual = {}, 0, 0, 0
+    for it in items:
+        r = prods.setdefault(it.name, {"qty": 0, "g": 0, "total": 0, "cost": 0})
+        r["total"] += it.total
+        if it.weight_g:
+            r["g"] += it.weight_g
+            manual += 1 if it.manual_weight else 0
+            c = round((it.unit_cost or 0) * it.weight_g / 1000)
+        else:
+            r["qty"] += it.qty
+            c = (it.unit_cost or 0) * it.qty
+        if not it.unit_cost:
+            cost_missing += 1
+        r["cost"] += c
+        cost_total += c
+    total = sum(by_pay.values())
+    # Lo cargado a mano en el cierre de caja de ese día (los dos turnos), para comparar.
+    caja = {"EFECTIVO": 0, "MP": 0, "BNA": 0, "PEDIDOSYA": 0, "RAPPI": 0}
+    shifts = Shift.query.filter_by(day=day).all()
+    for sh in shifts:
+        caja["EFECTIVO"] += int(sh.sales_cash or 0)
+        caja["MP"] += int(sh.sales_mp or 0)
+        caja["BNA"] += int(sh.sales_bna or 0)
+        caja["PEDIDOSYA"] += int(sh.sales_pya or 0)
+        caja["RAPPI"] += int(sh.sales_rappi or 0)
+    return {
+        "count": len(ok), "total": total, "avg": round(total / len(ok)) if ok else 0,
+        "by_payment": by_pay, "by_channel": by_chan, "by_seller": by_seller, "by_turn": by_turn,
+        "products": sorted(prods.items(), key=lambda kv: -kv[1]["total"]),
+        "cost": cost_total, "cost_missing": cost_missing, "manual_weights": manual,
+        "voided": [s for s in sales if s.status != "OK"],
+        "caja": caja, "has_caja": bool(shifts),
+    }
 
 
 def void_sale(sale: PosSale, who: str, reason: str) -> None:

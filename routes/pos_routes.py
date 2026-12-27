@@ -3,7 +3,7 @@ from __future__ import annotations
 
 import io
 import json
-from datetime import date
+from datetime import date, timedelta
 
 from flask import Response, jsonify, redirect, render_template_string, request, url_for
 
@@ -32,6 +32,9 @@ from services.pos_service import (
     internal_barcode,
     load_seed,
     price_for,
+    sales_report,
+    set_prices,
+    toggle_favorite,
     void_sale,
 )
 from services.roles import can_manage_attendance
@@ -114,13 +117,29 @@ POS_HTML = r"""
   .results div:hover{background:#f3efff;}
   .sum td{padding:3px 8px;font-size:13px;} .muted{color:#666;font-size:12px;}
   .raw{font-family:monospace;font-size:11px;color:#666;word-break:break-all;}
+  input[type=file]{display:none !important;}
+  .fav{position:absolute;top:3px;left:4px;z-index:3;border:0;background:transparent;font-size:18px;line-height:1;cursor:pointer;
+       color:#c9c9c9;padding:2px;text-shadow:0 0 2px #fff;}
+  .fav.on{color:#f59e0b;} .fav:hover{transform:scale(1.15);}
+  .it .lbl{padding-top:6px;}
+  .em-mode .it,.em-mode .ct{outline:2px dashed #1f5fa8;outline-offset:-2px;}
+  .modal{position:fixed;inset:0;background:rgba(0,0,0,.55);display:none;align-items:center;justify-content:center;z-index:1000;}
+  .modal.on{display:flex;}
+  .mbox{background:#fff;border-radius:16px;padding:16px;width:min(380px,92vw);box-shadow:0 10px 40px rgba(0,0,0,.35);}
+  .mbox h3{margin:0 0 8px;}
+  .crop{width:300px;height:300px;margin:0 auto;position:relative;overflow:hidden;border-radius:14px;background:#eee;touch-action:none;cursor:grab;}
+  .crop canvas{display:block;}
+  .crop:after{content:'';position:absolute;inset:0;border:2px solid rgba(255,255,255,.9);border-radius:14px;pointer-events:none;
+              box-shadow:inset 0 0 0 1px rgba(0,0,0,.2);}
+  .mrow{display:flex;gap:8px;justify-content:flex-end;margin-top:12px;}
+  .mbox label{display:block;font-size:13px;margin-top:8px;} .mbox input[type=text]{width:100%;padding:8px;font-size:16px;box-sizing:border-box;}
 </style>
 </head>
 <body>
 <div class="top">
   <div>
     <h2 style="margin:0;">Ventas · {{ today_txt }}</h2>
-    <a href="{{ url_for('home') }}">&larr; Volver al panel</a>
+    <a href="{{ url_for('home') }}">&larr; Volver al panel</a> · <a href="{{ url_for('pos_report') }}"><b>📊 Resumen del día</b></a>
     {% if manager %} · <a href="{{ url_for('pos_products') }}">Productos y precios</a> · <a href="{{ url_for('pos_labels') }}">Etiquetas</a> · <a href="{{ url_for('pos_stock') }}">Producción (stock)</a> · <a href="{{ url_for('pos_waste') }}">Merma</a> · <a href="{{ url_for('pos_count') }}">Conteo de stock</a>{% endif %}
   </div>
 </div>
@@ -150,8 +169,11 @@ POS_HTML = r"""
     <div class="cats" id="cats"></div>
     <div class="prods">
       <div class="ph"><b id="cat-title"></b>
-        {% if manager %}<label class="muted" style="cursor:pointer;"><input type="checkbox" id="photo-mode"> 📷 Cambiar fotos</label>{% endif %}</div>
-      <div id="photo-help" class="muted" style="display:none;margin-bottom:6px;">Tocá una categoría o un producto para subirle una foto. La ✕ la quita.</div>
+        {% if manager %}<span><label class="muted" style="cursor:pointer;margin-right:10px;"><input type="checkbox" id="price-mode"> ✏️ Editar precios</label>
+        <label class="muted" style="cursor:pointer;"><input type="checkbox" id="photo-mode"> 📷 Cambiar fotos</label></span>{% endif %}</div>
+      <div id="photo-help" class="muted" style="display:none;margin-bottom:6px;">Tocá una categoría o un producto para subirle una foto. Después la movés para centrarla. La ✕ la quita.</div>
+      <div id="price-help" class="muted" style="display:none;margin-bottom:6px;">Tocá un producto para cambiarle el precio.</div>
+      {% if manager %}<div class="muted" style="margin-bottom:6px;">Tocá la ☆ de un producto para sumarlo a Favoritos.</div>{% endif %}
       <div id="prods"></div>
     </div>
   </div>
@@ -169,7 +191,7 @@ POS_HTML = r"""
   <div class="pay" id="pay"></div>
   <div class="msg" id="msg"></div>
   <hr>
-  <b>Hoy</b> <span class="muted" id="sum-count"></span>
+  <b>Hoy</b> <span class="muted" id="sum-count"></span> · <a href="{{ url_for('pos_report') }}">ver resumen</a>
   <table class="sum" id="sum"></table>
   <details style="margin-top:8px;"><summary>Últimas ventas</summary>
     <table class="cart" style="font-size:12px;">
@@ -184,6 +206,19 @@ POS_HTML = r"""
  </div>
 </div>
 
+<div class="modal" id="crop-modal"><div class="mbox">
+  <h3>Centrá la foto</h3><div class="muted" style="margin-bottom:8px;">Arrastrala con el dedo o el mouse. Con la barra la agrandás.</div>
+  <div class="crop" id="crop"><canvas id="crop-cv" width="300" height="300"></canvas></div>
+  <input type="range" id="crop-zoom" min="1" max="3" step="0.01" value="1" style="width:100%;margin-top:10px;">
+  <div class="mrow"><button class="btn2" type="button" id="crop-cancel">Cancelar</button><button class="btn" type="button" id="crop-ok">Guardar foto</button></div>
+</div></div>
+<div class="modal" id="price-modal"><div class="mbox">
+  <h3 id="pm-name"></h3>
+  <label><span id="pm-l1">Precio local</span><input type="text" id="pm-price" inputmode="numeric"></label>
+  <label>PedidosYa / Rappi (vacío = no se vende por app)<input type="text" id="pm-apps" inputmode="numeric"></label>
+  <div class="muted" id="pm-hint" style="margin-top:6px;"></div>
+  <div class="mrow"><button class="btn2" type="button" id="pm-cancel">Cancelar</button><button class="btn" type="button" id="pm-ok">Guardar precio</button></div>
+</div></div>
 <script>
 const PRODUCTS = {{ products_json|safe }};
 const PAYMENTS = {{ payments_json|safe }};
@@ -197,6 +232,11 @@ const esc = s => String(s).replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&lt;','>':
 const imgOf = (kind, id, v) => `${PHOTO_URL}/${kind}/${id}?v=${v}`;
 let curCat = Math.max(0, Math.min(+(localStorage.getItem('pos_cat')||0), CATS.length-1));
 const photoMode = () => !!($('photo-mode') && $('photo-mode').checked);
+const priceMode = () => !!($('price-mode') && $('price-mode').checked);
+const MANAGER = {{ 'true' if manager else 'false' }};
+const FAV_API = {{ fav_api_json|safe }}, PRICE_API = {{ price_api_json|safe }};
+CATS.push({id:0, name:'Favoritos', emoji:'⭐', color:'#5a2ca0', img:null, members:[], groups:[], kg:[], fav:true});
+if(curCat >= CATS.length) curCat = 0;
 function shortName(p){
   let n = p.name.replace(/^Chipá congelado /i,'').replace(/^Cookie sin TACC /i,'').replace(/^Cookie /i,'')
                 .replace(/^Sandwiches de miga de /i,'Miga ').replace(/^Chipá /i,'');
@@ -219,11 +259,14 @@ function tile(p, c, attr, big){
   const bg = p.img ? ` style="--k:${c.color};background-image:url('${imgOf('prod', p.id, p.img)}')"` : ` style="--k:${c.color}"`;
   return `<div class="it${p.img?' img':''}${big?' big':''}" ${attr}="${p.id}"${bg} title="${esc(p.name)}">`+
     (p.img ? `<button type="button" class="xp" data-xp="prod:${p.id}" title="Quitar foto">✕</button>` : '')+
+    (MANAGER ? `<button type="button" class="fav${p.fav?' on':''}" data-fav="${p.id}" title="${p.fav?'Sacar de':'Agregar a'} Favoritos">${p.fav?'★':'☆'}</button>` : '')+
     `<div class="lbl"><div class="ti">${esc(shortName(p))}</div><div class="pr">${price}</div></div></div>`;
 }
 function showCat(i){
   curCat=i; localStorage.setItem('pos_cat', i); renderCats();
   const c=CATS[i], box=$('prods'); if(!c||!box) return;
+  if(c.fav){ const f=PRODUCTS.filter(p=>p.fav); c.kg=f.filter(p=>p.unit==='KG').map(p=>p.id);
+    c.groups=[{name:'Favoritos', ids:f.filter(p=>p.unit!=='KG').map(p=>p.id)}]; }
   $('cat-title').textContent=(c.emoji?c.emoji+' ':'')+c.name;
   let h='';
   if(c.kg.length){
@@ -237,20 +280,43 @@ function showCat(i){
     if(groups.length>1 || c.kg.length) h+=`<div class="gh">${esc(g.name)}</div>`;
     h+=`<div class="items">${g.ids.filter(id=>byId[id]).map(id=>tile(byId[id], c, 'data-add')).join('')}</div>`;
   });
+  if(!h && c.fav) h=`<div class="empty">Todavía no hay favoritos.`+(MANAGER?' Tocá la ☆ de un producto en cualquier categoría para sumarlo acá.':'')+`</div>`;
   if(!h) h=`<div class="empty">Todavía no hay productos en ${esc(c.name)}.`+
     ({{ 'true' if manager else 'false' }} ? ` Agregalos en <a href="{{ url_for('pos_products') }}">Productos y precios</a> con la categoría "${esc(c.members[0]||c.name)}".` : '')+`</div>`;
   box.innerHTML=h;
 }
 // ---- Fotos: se achican en el navegador (cuadrado de 360 px) y se guardan en la base ----
+// Recorte: la foto se ve en un cuadrado; se arrastra para centrarla y la barra la agranda.
+const CROP={img:null, kind:'', id:0, z:1, x:0, y:0, drag:null};
+function cropBase(){ const im=CROP.img; return 300/Math.min(im.width, im.height); }
+function cropClamp(){ const s=cropBase()*CROP.z, w=CROP.img.width*s, h=CROP.img.height*s;
+  CROP.x=Math.min(0, Math.max(300-w, CROP.x)); CROP.y=Math.min(0, Math.max(300-h, CROP.y)); }
+function cropDraw(){ cropClamp(); const s=cropBase()*CROP.z, g=$('crop-cv').getContext('2d');
+  g.fillStyle='#fff'; g.fillRect(0,0,300,300); g.drawImage(CROP.img, CROP.x, CROP.y, CROP.img.width*s, CROP.img.height*s); }
+function openCrop(img, kind, id){ Object.assign(CROP,{img, kind, id, z:1}); const s=cropBase();
+  CROP.x=(300-img.width*s)/2; CROP.y=(300-img.height*s)/2; $('crop-zoom').value=1; $('crop-modal').classList.add('on'); cropDraw(); }
+function closeCrop(){ $('crop-modal').classList.remove('on'); if(CROP.img && CROP.img.src.startsWith('blob:')) URL.revokeObjectURL(CROP.img.src); CROP.img=null; }
+(function(){ const el=$('crop'); if(!el) return;
+  el.addEventListener('pointerdown', e=>{ CROP.drag={x:e.clientX, y:e.clientY, ox:CROP.x, oy:CROP.y}; el.setPointerCapture(e.pointerId); });
+  el.addEventListener('pointermove', e=>{ if(!CROP.drag||!CROP.img) return; CROP.x=CROP.drag.ox+e.clientX-CROP.drag.x; CROP.y=CROP.drag.oy+e.clientY-CROP.drag.y; cropDraw(); });
+  el.addEventListener('pointerup', ()=>{ CROP.drag=null; });
+  $('crop-zoom').oninput=()=>{ const nz=+$('crop-zoom').value, cx=150, cy=150, k=nz/CROP.z;
+    CROP.x=cx-(cx-CROP.x)*k; CROP.y=cy-(cy-CROP.y)*k; CROP.z=nz; cropDraw(); };
+  $('crop-cancel').onclick=closeCrop;
+  $('crop-ok').onclick=async()=>{ const out=document.createElement('canvas'); out.width=out.height=360; const s=cropBase()*CROP.z*1.2;
+    const g=out.getContext('2d'); g.fillStyle='#fff'; g.fillRect(0,0,360,360);
+    g.drawImage(CROP.img, CROP.x*1.2, CROP.y*1.2, CROP.img.width*s, CROP.img.height*s);
+    const kind=CROP.kind, id=CROP.id; closeCrop(); await sendPhoto(kind, id, out.toDataURL('image/jpeg', 0.82)); };
+})();
+let fileInp=null;
 function pickPhoto(kind, id){
-  const inp=document.createElement('input'); inp.type='file'; inp.accept='image/*';
-  inp.onchange=()=>{ const f=inp.files[0]; if(!f) return; const img=new Image();
-    img.onload=async()=>{ const s=Math.min(img.width, img.height), cv=document.createElement('canvas'); cv.width=cv.height=360;
-      cv.getContext('2d').drawImage(img, (img.width-s)/2, (img.height-s)/2, s, s, 0, 0, 360, 360);
-      URL.revokeObjectURL(img.src); await sendPhoto(kind, id, cv.toDataURL('image/jpeg', 0.82)); };
+  if(!fileInp){ fileInp=document.createElement('input'); fileInp.type='file'; fileInp.accept='image/*'; fileInp.style.display='none'; document.body.appendChild(fileInp); }
+  fileInp.value='';
+  fileInp.onchange=()=>{ const f=fileInp.files[0]; if(!f) return; const img=new Image();
+    img.onload=()=>openCrop(img, kind, id);
     img.onerror=()=>say('No pude leer esa imagen.', false);
     img.src=URL.createObjectURL(f); };
-  inp.click();
+  fileInp.click();
 }
 async function sendPhoto(kind, id, data){
   try{
@@ -261,7 +327,32 @@ async function sendPhoto(kind, id, data){
     showCat(curCat); say(data?'Foto guardada.':'Foto quitada.', true);
   }catch(e){ say('Sin conexión: la foto no se guardó.', false); }
 }
-if($('photo-mode')) $('photo-mode').onchange=()=>{ document.querySelector('.catalog').classList.toggle('pm', photoMode()); $('photo-help').style.display=photoMode()?'block':'none'; };
+function setModes(){ document.querySelector('.catalog').classList.toggle('pm', photoMode()); $('photo-help').style.display=photoMode()?'block':'none';
+  document.querySelector('.catalog').classList.toggle('em-mode', priceMode()); $('price-help').style.display=priceMode()?'block':'none'; }
+if($('photo-mode')) $('photo-mode').onchange=()=>{ if(photoMode()) $('price-mode').checked=false; setModes(); };
+if($('price-mode')) $('price-mode').onchange=()=>{ if(priceMode()) $('photo-mode').checked=false; setModes(); };
+// ---- Favoritos y precios ----
+async function toggleFav(id){
+  try{ const r=await fetch(FAV_API,{method:'POST',headers:{'Content-Type':'application/json'},credentials:'same-origin',body:JSON.stringify({id})});
+    const j=await r.json(); if(!j.ok){ say(j.error||'No se pudo cambiar.', false); return; }
+    byId[id].fav=j.on; showCat(curCat); say(j.on?'★ Agregado a Favoritos.':'Sacado de Favoritos.', true);
+  }catch(e){ say('Sin conexión: no se cambió.', false); }
+}
+let pmId=0;
+const fmtN = v => v==null ? '' : Math.round(v).toLocaleString('es-AR');
+function openPrice(id){ const p=byId[id]; if(!p) return; pmId=id; $('pm-name').textContent=p.name;
+  const kg=p.unit==='KG'; $('pm-l1').textContent = kg ? 'Precio local por kilo' : 'Precio local';
+  $('pm-price').value=fmtN(p.price); $('pm-apps').value=fmtN(p.price_apps);
+  $('pm-hint').textContent = kg ? 'Va por kilo. Ej.: $ 27.000 el kilo = $ 2.700 cada 100 g.' : '';
+  $('price-modal').classList.add('on'); $('pm-price').focus(); $('pm-price').select(); }
+if($('pm-cancel')){ $('pm-cancel').onclick=()=>$('price-modal').classList.remove('on');
+  $('pm-ok').onclick=async()=>{ try{
+      const r=await fetch(PRICE_API,{method:'POST',headers:{'Content-Type':'application/json'},credentials:'same-origin',
+        body:JSON.stringify({id:pmId, price:$('pm-price').value, price_apps:$('pm-apps').value})});
+      const j=await r.json(); if(!j.ok){ alert(j.error||'No se pudo guardar.'); return; }
+      Object.assign(byId[pmId], {price:j.price, price_apps:j.price_apps}); $('price-modal').classList.remove('on');
+      render(); say('Precio guardado: '+byId[pmId].name, true);
+    }catch(e){ alert('Sin conexión: el precio no se guardó.'); } }; }
 const money = v => '$ ' + Math.round(v).toLocaleString('es-AR');
 // ---- Ventas en paralelo: cada pestaña es una venta abierta, guardada en esta PC ----
 let tabs = []; let cur = 0; let tabSeq = 1;
@@ -310,7 +401,9 @@ function setPreset(g){ presetG=g; document.querySelectorAll('[data-g]').forEach(
 document.addEventListener('click', e=>{
   const xp=e.target.closest('[data-xp]'); if(xp){ e.stopPropagation(); const [kind,id]=xp.dataset.xp.split(':');
     if(confirm('¿Quitar esta foto?')) sendPhoto(kind, +id, ''); return; }
+  const fv=e.target.closest('[data-fav]'); if(fv){ e.stopPropagation(); toggleFav(+fv.dataset.fav); return; }
   if(photoMode()){ const t=e.target.closest('[data-add],[data-kg]'); if(t){ pickPhoto('prod', +(t.dataset.add||t.dataset.kg)); return; } }
+  if(priceMode()){ const t=e.target.closest('[data-add],[data-kg]'); if(t){ openPrice(+(t.dataset.add||t.dataset.kg)); return; } }
   const a=e.target.closest('[data-add]'); if(a){ add(+a.dataset.add); return; }
   const g=e.target.closest('[data-g]'); if(g){ setPreset(presetG===+g.dataset.g?0:+g.dataset.g); if($('manual-g')) $('manual-g').value=''; return; }
   const k=e.target.closest('[data-kg]'); if(k){
@@ -391,6 +484,87 @@ render(); loadSummary(); $('scan').focus();
 </html>
 """
 
+REPORT_HTML = """
+<!doctype html>
+<html lang="es">
+<head><meta charset="utf-8"><title>Resumen de ventas {{ day_txt }} - PORA</title>{{ base_css|safe }}
+<style>
+  body{max-width:1000px;}
+  .kpis{display:grid;grid-template-columns:repeat(4,1fr);gap:10px;margin:10px 0;}
+  .kpi{border:1px solid #ddd;border-radius:12px;padding:10px;background:#fafafa;}
+  .kpi b{display:block;font-size:22px;} .kpi span{font-size:12px;color:#666;}
+  .two{display:grid;grid-template-columns:1fr 1fr;gap:14px;}
+  @media (max-width:800px){.kpis{grid-template-columns:1fr 1fr;}.two{grid-template-columns:1fr;}}
+  table.t{border-collapse:collapse;width:100%;font-size:14px;margin-bottom:8px;}
+  .t th,.t td{padding:5px 8px;border-bottom:1px solid #e5e5e5;text-align:left;} .t .r{text-align:right;white-space:nowrap;}
+  .t th{position:sticky;top:0;background:#fff;}
+  .ok{color:#1d7a46;font-weight:700;} .bad{color:#b42318;font-weight:700;} .warn{color:#b45309;font-weight:700;}
+  .note{background:#fff4d6;border:1px solid #e6b45b;border-radius:10px;padding:8px 10px;font-size:13px;margin:8px 0;}
+  @media print{.noprint{display:none;} body{max-width:none;}}
+</style></head>
+<body>
+<div class="noprint"><a href="{{ url_for('pos_index') }}">&larr; Volver a Ventas</a>
+  <form method="get" style="display:inline;margin-left:10px;">Día <input type="date" name="d" value="{{ day }}"> <button class="btn">Ver</button></form>
+  <button class="btn" type="button" onclick="window.print()">🖨 Imprimir / PDF</button></div>
+<h2>Resumen de ventas · {{ day_txt }}</h2>
+<div class="note">Informe de prueba: sale de las ventas cargadas en esta pantalla. Todavía no reemplaza al cierre de caja.
+  Sirve para compararlo con el cierre y encontrar qué falta cargar.</div>
+
+<div class="kpis">
+  <div class="kpi"><b>{{ money(r.total) }}</b><span>Total vendido</span></div>
+  <div class="kpi"><b>{{ r.count }}</b><span>Ventas</span></div>
+  <div class="kpi"><b>{{ money(r.avg) }}</b><span>Ticket promedio</span></div>
+  <div class="kpi"><b>{{ money(r.total - r.cost) }}</b><span>Ganancia bruta{% if r.cost_missing %} (faltan costos){% endif %}</span></div>
+</div>
+
+<h3>Ventas contra cierre de caja</h3>
+<table class="t">
+  <tr><th>Medio</th><th class="r">Ventas (pantalla)</th><th class="r">Cierre de caja (a mano)</th><th class="r">Diferencia</th></tr>
+  {% for k in ['EFECTIVO','MP','BNA','PEDIDOSYA','RAPPI'] %}
+    {% set a = r.by_payment.get(k, 0) %}{% set b = r.caja.get(k, 0) %}{% set d = b - a %}
+    <tr><td>{{ payments[k] }}</td><td class="r">{{ money(a) }}</td><td class="r">{{ money(b) if r.has_caja else '—' }}</td>
+      <td class="r {{ 'ok' if d == 0 else ('warn' if d > 0 else 'bad') }}">{% if r.has_caja %}{{ ('+' if d > 0 else '') ~ money(d) }}{% else %}—{% endif %}</td></tr>
+  {% endfor %}
+  {% set ta = r.total %}{% set tb = r.caja.values()|sum %}
+  <tr><th>Total</th><th class="r">{{ money(ta) }}</th><th class="r">{{ money(tb) if r.has_caja else '—' }}</th>
+    <th class="r {{ 'ok' if tb == ta else ('warn' if tb > ta else 'bad') }}">{% if r.has_caja %}{{ ('+' if tb > ta else '') ~ money(tb - ta) }}{% else %}—{% endif %}</th></tr>
+</table>
+<div class="muted" style="font-size:12px;">
+  <span class="ok">0</span>: coincide · <span class="warn">+</span>: el cierre tiene más (ventas sin cargar en la pantalla) ·
+  <span class="bad">−</span>: la pantalla tiene más (falta en el cierre o se anotó en otro medio).
+  {% if not r.has_caja %}Ese día todavía no tiene cierre de caja.{% endif %}</div>
+
+<div class="two">
+  <div><h3>Por turno</h3>
+    <table class="t"><tr><td>Mañana (antes de las 14)</td><td class="r">{{ money(r.by_turn.MORNING) }}</td></tr>
+      <tr><td>Tarde</td><td class="r">{{ money(r.by_turn.AFTERNOON) }}</td></tr></table>
+    <h3>Por canal</h3>
+    <table class="t">{% for k, v in r.by_channel.items() %}<tr><td>{{ channels.get(k, k) }}</td><td class="r">{{ money(v) }}</td></tr>{% endfor %}
+      {% if not r.by_channel %}<tr><td class="muted">Sin ventas.</td></tr>{% endif %}</table>
+  </div>
+  <div><h3>Por vendedor</h3>
+    <table class="t"><tr><th>Quién</th><th class="r">Ventas</th><th class="r">Total</th></tr>
+      {% for k, v in r.by_seller.items() %}<tr><td>{{ k }}</td><td class="r">{{ v.n }}</td><td class="r">{{ money(v.total) }}</td></tr>{% endfor %}</table>
+  </div>
+</div>
+
+<h3>Productos</h3>
+<table class="t"><tr><th>Producto</th><th class="r">Cantidad</th><th class="r">Vendido</th><th class="r">Costo</th><th class="r">Ganancia</th></tr>
+  {% for name, v in r.products %}<tr><td>{{ name }}</td>
+    <td class="r">{% if v.g %}{{ '{:,}'.format(v.g).replace(',', '.') }} g{% else %}{{ v.qty }}{% endif %}</td>
+    <td class="r">{{ money(v.total) }}</td><td class="r">{{ money(v.cost) if v.cost else '—' }}</td><td class="r">{{ money(v.total - v.cost) if v.cost else '—' }}</td></tr>{% endfor %}
+  {% if not r.products %}<tr><td colspan="5" class="muted">Sin ventas ese día.</td></tr>{% endif %}
+</table>
+{% if r.manual_weights %}<div class="muted">✍ {{ r.manual_weights }} línea(s) con peso tipeado a mano, sin balanza.</div>{% endif %}
+
+{% if r.voided %}<h3>Anuladas</h3>
+<table class="t"><tr><th>Hora</th><th>Vendedor</th><th class="r">Total</th><th>Anuló</th><th>Motivo</th></tr>
+  {% for s in r.voided %}<tr><td>{{ hhmm(s.created_at) }}</td><td>{{ s.seller }}</td>
+    <td class="r">{{ money(s.total) }}</td><td>{{ s.voided_by or '' }}</td><td>{{ (s.note or '').split('Anulada: ')[-1] }}</td></tr>{% endfor %}
+</table>{% endif %}
+</body></html>
+"""
+
 PRODUCTS_HTML = """
 <!doctype html>
 <html lang="es">
@@ -441,7 +615,7 @@ PRODUCTS_HTML = """
   El código corto se tipea en la venta; el código de barras puede ser el de fábrica (escanealo en el campo) o el interno que arma el programa.</div>
 <form method="post"><input type="hidden" name="action" value="save">
 <table class="t">
-  <tr><th>Código</th><th>Foto</th><th>Producto</th><th>Unidad</th><th>Costo</th><th>Local</th><th>PedidosYa / Rappi</th><th>Mayorista</th><th>Código de barras</th><th>Botón</th><th>Stock en</th><th>Activo</th></tr>
+  <tr><th>Código</th><th>Foto</th><th>Producto</th><th>Unidad</th><th>Costo</th><th>Local</th><th>PedidosYa / Rappi</th><th>Mayorista</th><th>Código de barras</th><th>⭐ Favorito</th><th>Stock en</th><th>Activo</th></tr>
   {% for r in rows %}
     {% if loop.first or r.category != rows[loop.index0 - 1].category %}<tr class="cat"><td colspan="12">{{ r.category }}</td></tr>{% endif %}
   <tr>
@@ -617,6 +791,10 @@ def register_pos_mobile_routes(app, *, mobile_login_required, mobile_current_use
                          "qty": qty_txt(r.qty, r.unit)} for r in rows])
 
 
+def _hhmm(dt):
+    return (dt - timedelta(hours=3)).strftime("%H:%M") if dt else ""
+
+
 def _color(v):
     v = (v or "").strip()
     return v if len(v) == 7 and v.startswith("#") and all(ch in "0123456789abcdefABCDEF" for ch in v[1:]) else "#5a2ca0"
@@ -670,10 +848,6 @@ def register_pos_routes(app, *, login_required, current_user, BASE_CSS):
                     groups.append({"name": (rest[:1].upper() + rest[1:]) if rest else m, "ids": ids})
             out.append({"id": c.id, "name": c.name, "emoji": c.emoji or "", "color": c.color or "#5a2ca0",
                         "img": cimg.get(c.id), "members": members_of(c), "groups": groups, "kg": kg})
-        quick = [p.id for p in products if p.quick and p.unit != "KG"]
-        if quick:
-            out.append({"id": 0, "name": "Rápidos", "emoji": "⭐", "color": "#5a2ca0", "img": None, "members": [],
-                        "groups": [{"name": "Rápidos", "ids": quick}], "kg": []})
         rest = [p for p in products if p.category not in used]
         if rest:
             out.append({"id": -1, "name": "Otros", "emoji": "📦", "color": "#6b7280", "img": None, "members": [],
@@ -694,11 +868,11 @@ def register_pos_routes(app, *, login_required, current_user, BASE_CSS):
         pimg = image_versions("prod")
         data = [{"id": p.id, "code": p.code, "name": p.name, "unit": p.unit, "price": p.price,
                  "price_apps": p.price_apps, "price_wholesale": p.price_wholesale, "barcode": p.barcode or "",
-                 "img": pimg.get(p.id)}
+                 "img": pimg.get(p.id), "fav": bool(p.quick)}
                 for p in products]
         cats = _screen_categories(products)
         last = (PosSale.query.filter_by(day=today).order_by(PosSale.id.desc()).limit(15).all())
-        last_rows = [{"id": s.id, "time": s.created_at.strftime("%H:%M") if s.created_at else "",
+        last_rows = [{"id": s.id, "time": _hhmm(s.created_at),
                       "seller": s.seller or "", "channel": CHANNELS.get(s.channel, s.channel),
                       "payment": PAYMENTS.get(s.payment, s.payment),
                       "total": "$ " + f"{s.total:,}".replace(",", "."), "status": s.status} for s in last]
@@ -713,6 +887,7 @@ def register_pos_routes(app, *, login_required, current_user, BASE_CSS):
             cats_json=json.dumps(cats, ensure_ascii=False),
             photo_url_json=json.dumps(url_for("pos_index") + "/foto"),
             photo_api_json=json.dumps(url_for("pos_api_photo")),
+            fav_api_json=json.dumps(url_for("pos_api_fav")), price_api_json=json.dumps(url_for("pos_api_price")),
         )
 
     @app.route("/ventas/foto/<kind>/<int:ref_id>", endpoint="pos_photo")
@@ -762,6 +937,46 @@ def register_pos_routes(app, *, login_required, current_user, BASE_CSS):
         if not _allowed():
             return jsonify({"ok": False}), 403
         return jsonify(day_summary(local_today()))
+
+    @app.route("/ventas/api/favorito", methods=["POST"], endpoint="pos_api_fav")
+    @login_required
+    def pos_api_fav():
+        if not (_allowed() and can_manage_attendance(_me())):
+            return jsonify({"ok": False, "error": "Solo admin o supervisor."}), 403
+        try:
+            on = toggle_favorite(int((request.get_json(silent=True) or {}).get("id") or 0))
+        except (ValueError, TypeError) as ex:
+            db.session.rollback()
+            return jsonify({"ok": False, "error": str(ex)}), 400
+        return jsonify({"ok": True, "on": on})
+
+    @app.route("/ventas/api/precio", methods=["POST"], endpoint="pos_api_price")
+    @login_required
+    def pos_api_price():
+        if not (_allowed() and can_manage_attendance(_me())):
+            return jsonify({"ok": False, "error": "Solo admin o supervisor."}), 403
+        j = request.get_json(silent=True) or {}
+        try:
+            p = set_prices(int(j.get("id") or 0), j.get("price"), j.get("price_apps"))
+        except (ValueError, TypeError) as ex:
+            db.session.rollback()
+            return jsonify({"ok": False, "error": str(ex)}), 400
+        return jsonify({"ok": True, "price": p.price, "price_apps": p.price_apps})
+
+    @app.route("/ventas/resumen", endpoint="pos_report")
+    @login_required
+    def pos_report():
+        if not _allowed():
+            return redirect(url_for("home"))
+        try:
+            day = date.fromisoformat((request.args.get("d") or "")[:10])
+        except ValueError:
+            day = local_today()
+        r = sales_report(day)
+        return render_template_string(REPORT_HTML, base_css=BASE_CSS, r=r, day=day.isoformat(),
+                                      day_txt=day.strftime("%d/%m/%Y"), payments=PAYMENTS, channels=CHANNELS,
+                                      money=lambda v: "$ " + f"{int(round(v or 0)):,}".replace(",", "."),
+                                      manager=can_manage_attendance(_me()), hhmm=_hhmm)
 
     @app.route("/ventas/api/buscar", endpoint="pos_api_find")
     @login_required
