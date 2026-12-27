@@ -118,6 +118,11 @@ POS_HTML = r"""
   .sum td{padding:3px 8px;font-size:13px;} .muted{color:#666;font-size:12px;}
   .raw{font-family:monospace;font-size:11px;color:#666;word-break:break-all;}
   input[type=file]{display:none !important;}
+  .pes{display:flex;gap:6px;flex-wrap:wrap;align-items:center;margin:6px 0 8px;font-size:13px;}
+  .pes:empty{display:none;}
+  .pes button{border:2px solid #d97706;background:#fff7ed;border-radius:10px;padding:6px 10px;font-size:15px;font-weight:800;cursor:pointer;}
+  .pes button.sel{background:#d97706;color:#fff;}
+  .pes button i{font-style:normal;font-weight:400;margin-left:6px;opacity:.7;}
   .fav{position:absolute;top:3px;left:4px;z-index:3;border:0;background:transparent;font-size:18px;line-height:1;cursor:pointer;
        color:#c9c9c9;padding:2px;text-shadow:0 0 2px #fff;}
   .fav.on{color:#f59e0b;} .fav:hover{transform:scale(1.15);}
@@ -160,6 +165,7 @@ POS_HTML = r"""
         <button class="btn" type="button" id="sc-connect">Conectar balanza</button>
       </div>
     </div>
+    <div class="pes" id="pes"></div>
     <div class="raw" id="raw"></div>
     <input class="scan" id="scan" autocomplete="off" placeholder="Pasá el lector o escribí 212, café, coca...">
     <div class="results" id="results"></div>
@@ -406,12 +412,18 @@ document.addEventListener('click', e=>{
   if(priceMode()){ const t=e.target.closest('[data-add],[data-kg]'); if(t){ openPrice(+(t.dataset.add||t.dataset.kg)); return; } }
   const a=e.target.closest('[data-add]'); if(a){ add(+a.dataset.add); return; }
   const g=e.target.closest('[data-g]'); if(g){ setPreset(presetG===+g.dataset.g?0:+g.dataset.g); if($('manual-g')) $('manual-g').value=''; return; }
+  const px=e.target.closest('[data-pesx]'); if(px){ pesadas.splice(+px.dataset.pesx,1); renderPes(); return; }
+  const ps=e.target.closest('[data-pes]'); if(ps){ pesSel=+ps.dataset.pes; renderPes(); return; }
   const k=e.target.closest('[data-kg]'); if(k){
-    let grams=weightG, manual=false;
+    let grams=weightG, manual=false, fromPes=-1;
     const typed=parseInt((($('manual-g')||{}).value||'').replace(/\D/g,''),10);
-    if(typed>0){ grams=typed; manual=true; } else if(presetG>0 && (!scaleOn || grams<=0)){ grams=presetG; manual=true; }
+    if(typed>0){ grams=typed; manual=true; }
+    else if(presetG>0){ grams=presetG; manual=true; }
+    else if(pesadas.length){ fromPes=Math.min(pesSel, pesadas.length-1); grams=pesadas[fromPes]; }
     if(!(grams>0)){ say('No hay peso. Poné el producto en la balanza o elegí los gramos.', false); return; }
-    presetG=0; add(+k.dataset.kg, {weight_g: grams, manual}); return; }
+    if(fromPes>=0){ pesadas.splice(fromPes,1); pesSel=0; renderPes(); }
+    else if(!manual){ heldG=0; usedLive=true; }  // ya se usó: no la guardes otra vez al sacarla
+    presetG=0; if($('manual-g')) $('manual-g').value=''; add(+k.dataset.kg, {weight_g: grams, manual}); return; }
   const rm=e.target.closest('[data-rm]'); if(rm){ T().cart.splice(+rm.dataset.rm,1); render(); return; }
   const q=e.target.closest('[data-q]'); if(q){ const l=T().cart[+q.dataset.q]; l.qty+=(+q.dataset.d); if(l.qty<1) T().cart.splice(+q.dataset.q,1); render(); return; }
   const ch=e.target.closest('[data-ch]'); if(ch){ T().channel=ch.dataset.ch; render(); }
@@ -458,7 +470,22 @@ async function loadSummary(){
 let port=null, writer=null, poll=null, raw='';
 $('baud').value = localStorage.getItem('pos_baud') || '9600';
 function setScale(on, text){ scaleOn=on; $('sc-dot').className='dot'+(on?' on':''); $('sc-state').lastChild.textContent=text; }
-function showWeight(kg){ weightG=Math.round(kg*1000); $('weight').textContent=weightG.toLocaleString('es-AR')+' g'; }
+// Pesadas: cuando sacan la bolsa y la balanza vuelve a 0, se guarda el último peso quieto.
+// Así se puede llenar la bolsa con calma, embolsar y recién después tocar el tipo en la PC.
+let pesadas=[], pesSel=0, lastG=0, steadySince=0, heldG=0, usedLive=false;
+const ZERO_G=10, MIN_G=20, STEADY_MS=600;
+function renderPes(){ const b=$('pes'); if(!b) return;
+  if(pesSel>=pesadas.length) pesSel=0;
+  b.innerHTML = pesadas.length ? 'Pesadas: '+pesadas.map((g,i)=>`<button type="button" data-pes="${i}" class="${i===pesSel?'sel':''}">${g.toLocaleString('es-AR')} g<i data-pesx="${i}">✕</i></button>`).join('')+
+    '<span class="muted">Tocá el tipo de chipá para cargar la marcada.</span>' : ''; }
+function showWeight(kg){
+  const g=Math.round(kg*1000), now=Date.now();
+  if(g!==lastG){ lastG=g; steadySince=now; }
+  if(g>=MIN_G && now-steadySince>=STEADY_MS) heldG=g;   // peso quieto
+  if(g<=ZERO_G && usedLive){ usedLive=false; heldG=0; }
+  if(g>=MIN_G && usedLive && now-steadySince>=STEADY_MS) heldG=0;
+  if(g<=ZERO_G && heldG>=MIN_G){ pesadas.push(heldG); heldG=0; renderPes(); say('Pesada guardada: '+pesadas[pesadas.length-1].toLocaleString('es-AR')+' g', true); }
+  weightG=g; $('weight').textContent=g.toLocaleString('es-AR')+' g'; }
 async function openPort(p){
   port=p; await port.open({baudRate:+$('baud').value, dataBits:8, stopBits:1, parity:'none'});
   localStorage.setItem('pos_baud', $('baud').value);
