@@ -110,6 +110,15 @@ assert put[2]["real_cash_profit"] == 250000 and put[2]["real_digital_profit"] ==
 assert put[2]["daily_bna_accredited"] is None and put[2]["note"] == "ok" and "cash_real_balance" in put[2]
 assert "cash_opening_balance" not in put[2]
 
+# Ganancias negativas: botón ± y se mandan con signo.
+assert t.count('class="sbt"') == 4 and 'data-for="f_real_cash_profit"' in t
+assert 'data-for="f_daily_bna_accredited"' not in t and 'data-for="f_reserved_funds_balance"' not in t
+t = m.post("/m/pora?d=2026-12-22", data={"action": "save", "real_cash_profit": "-12.500",
+                                          "real_digital_profit": "-3000,5"}).get_data(as_text=True)
+put = [c for c in calls if c[0] == "PUT"][-1]
+assert put[2]["real_cash_profit"] == -12500 and put[2]["real_digital_profit"] == -3000.5, put
+assert 'value="-12500"' in t
+
 t = m.post("/m/pora?d=2026-12-22", data={"action": "save", "daily_bna_accredited": "-5"}).get_data(as_text=True)
 assert "no puede ser negativo" in t
 t = m.post("/m/pora?d=2026-12-22", data={"action": "save", "real_cash_profit": "mil"}).get_data(as_text=True)

@@ -29,6 +29,8 @@ MANUAL_GROUPS = [
     ]),
 ]
 MANUAL_KEYS = [f[0] for g in MANUAL_GROUPS for f in g[2]]
+# Estos pueden ser negativos (por ejemplo, un día con pérdida). Llevan botón ±.
+SIGNED_KEYS = ("real_cash_profit", "real_digital_profit", "real_apps_collected", "cash_real_balance")
 
 CSS = """
 <style>
@@ -53,6 +55,10 @@ CSS = """
   .exp small{display:block;color:rgba(255,255,255,.55);font-size:11px;}
   .exp button{padding:8px 0;border-radius:10px;border:1px solid rgba(255,90,90,.4);background:transparent;color:#ff9a9a;font-size:14px;}
   .two{display:grid;grid-template-columns:1fr 1fr;gap:8px;}
+  .sgn{display:grid;grid-template-columns:56px 1fr;gap:8px;}
+  .sbt{border-radius:16px;border:1px solid rgba(255,255,255,.2);background:#2a2a3a;color:#fff;font-size:22px;font-weight:800;}
+  .sbt.on{background:#7f1d1d;border-color:#dc2626;}
+  .neg-in{color:#ff9a9a;}
   .tag{font-size:11px;padding:2px 8px;border-radius:999px;margin-left:6px;}
   .tag.ok{background:rgba(90,255,140,.18);border:0;} .tag.warn{background:rgba(217,130,43,.25);}
   .btn.go{background:#5a2ca0;border-color:#5a2ca0;margin-top:14px;}
@@ -127,8 +133,11 @@ PAGE = """
       <div class="in">
         {% for key, label, hint in fields %}
           <label for="f_{{ key }}">{{ label }}</label>
+          {% if key in signed_keys %}<div class="sgn">
+          <button type="button" class="sbt" data-for="f_{{ key }}" aria-label="Cambiar signo">±</button>{% endif %}
           <input id="f_{{ key }}" name="{{ key }}" inputmode="decimal" value="{{ manual[key] }}"
                  placeholder="{% if key == 'reserved_funds_balance' %}{{ reserved_prev }}{% else %}Vacío = sin dato{% endif %}">
+          {% if key in signed_keys %}</div>{% endif %}
           {% if key == 'reserved_funds_balance' %}<div class="hint">Vacío = sigue el saldo anterior ({{ reserved_prev }}). 0 libera todo.</div>
           {% elif hint %}<div class="hint">{{ hint }}</div>{% endif %}
         {% endfor %}
@@ -191,7 +200,17 @@ PAGE = """
   {% endfor %}
   {% if not saved %}{{ summary(False) }}{% endif %}
   {% endif %}
-</div></div></body></html>
+</div></div>
+<script>
+/* El teclado numérico del celular no tiene "-": el botón ± cambia el signo. */
+document.querySelectorAll('.sbt').forEach(function(b){
+  var i=document.getElementById(b.dataset.for);
+  function paint(){var n=/^\s*-/.test(i.value); b.classList.toggle('on',n); i.classList.toggle('neg-in',n);}
+  b.onclick=function(){var v=i.value.trim(); i.value=v.charAt(0)==='-'?v.slice(1):'-'+v; paint(); i.focus();};
+  i.addEventListener('input',paint); paint();
+});
+</script>
+</body></html>
 """
 
 
@@ -412,7 +431,7 @@ def register_pora_admin_mobile_routes(app, *, mobile_login_required, mobile_curr
             ctx["sum_blocks"], ctx["missing"] = _summary(v)
 
         return render_template_string(
-            PAGE, mobile_css=MOBILE_BASE_CSS, css=CSS, day=day, groups=MANUAL_GROUPS,
+            PAGE, mobile_css=MOBILE_BASE_CSS, css=CSS, day=day, groups=MANUAL_GROUPS, signed_keys=SIGNED_KEYS,
             day_name=f"{DAYS_ES[d.weekday()].capitalize()} {d.strftime('%d/%m/%Y')}",
             prev_day=_skip_sunday(d, -1).isoformat(), next_day=_skip_sunday(d, 1).isoformat(),
             msg=msg, err=err, **ctx)
