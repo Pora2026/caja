@@ -254,7 +254,6 @@ def _summary(v: dict):
         row("Apps pendientes (PY + Rappi)", fc.get("real_apps_pending")),
         row("Ventas BNA", fc.get("daily_bna"), need=False),
         row("Efectivo retirado", fc.get("daily_cash_withdrawn")),
-        row("Saldo inicial caja", fc.get("cash_opening_balance")),
         row("Caja operativa al cierre", fc.get("operating_cash_balance")),
     ]
     real = add(man.get("real_cash_profit"), man.get("real_digital_profit"), man.get("real_apps_collected"))
@@ -294,15 +293,29 @@ def _summary(v: dict):
         diff = {"k": "Diferencia sin explicar", "val": _money(une), "cls": cls, "tot": True,
                 "sub": status.replace("Atencion", "Atención").replace("Critico", "Crítico")
                 + (f" · {pct:.2f}% del saldo esperado".replace(".", ",") if pct is not None else "")}
+    # Control del día: todo del mismo día, sobre saldos de plata disponible.
+    opening = row("Saldo inicial", v.get("opening_balance"))
+    opening["sub"] = "plata contada al cierre del día anterior"
+    entradas = (float(fc.get("daily_mercadopago") or 0) + float(fc.get("daily_cash_withdrawn") or 0)
+                + float(man.get("real_apps_collected") or 0) + float(man.get("daily_bna_accredited") or 0))
+    ent = row("+ Entró hoy", entradas, need=False)
+    ent["sub"] = "MP + efectivo + apps cobradas + BNA acreditado"
+    prev_res = float(v.get("reserved_funds_previous") or 0)
+    res_today = man.get("reserved_funds_balance")
+    res_delta = 0.0 if res_today is None else float(res_today) - prev_res
     control = [
-        row("Saldo esperado", rc.get("expected_cash", v.get("expected_cash_balance")), need=False),
+        opening,
+        ent,
+        row("− Gastos de hoy", var + fix, need=False),
+        row("− Pasó a reservas hoy" if res_delta >= 0 else "+ Salió de reservas hoy", abs(res_delta), need=False),
+        row("= Saldo esperado", rc.get("expected_cash", v.get("expected_cash_balance")), need=False, tot=True),
         row("Plata contada", rc.get("real_balance"), need=False),
-        gap,
         diff,
     ]
-    if v.get("opening_from_previous"):
-        caja[7]["sub"] = "no vino de CAJA: es la plata contada del día anterior"
-    blocks = [("Viene de CAJA", caja), ("Cargado acá", cargado), ("Gastos", gastos), ("Control de caja", control)]
+    gap["sub"] = "desde el 1° del mes · " + gap["sub"]
+    mes = [gap]
+    blocks = [("Viene de CAJA", caja), ("Cargado acá", cargado), ("Gastos", gastos),
+              ("Control del día", control), ("Acumulado del mes", mes)]
     return blocks, missing
 
 
@@ -383,7 +396,6 @@ def register_pora_admin_mobile_routes(app, *, mobile_login_required, mobile_curr
                     ("Mercado Pago", _money(fc.get("daily_mercadopago"))),
                     ("Ventas BNA", _money(fc.get("daily_bna"))),
                     ("Efectivo retirado", _money(fc.get("daily_cash_withdrawn"))),
-                    ("Saldo inicial caja", _money(fc.get("cash_opening_balance"))),
                     ("Caja operativa al cierre", _money(fc.get("operating_cash_balance"))),
                 ]
             if v.get("expected_cash_balance") is not None:
