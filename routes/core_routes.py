@@ -147,69 +147,88 @@ def register_core_routes(
       <link rel="icon" href="/static/icon-192.png">
       """ + base_css + """
       <style>
-        body{max-width:980px;}
-        .brand{display:flex; gap:14px; align-items:center; flex-wrap:wrap;}
-        .brand img{height:70px; border-radius:10px;}
-        .cards{display:grid; grid-template-columns:repeat(3, minmax(220px, 1fr)); gap:14px; margin-top:18px;}
-        @media (max-width: 820px){ .cards{grid-template-columns:1fr;} }
-        a.card{border:1px solid #ddd; border-radius:14px; padding:16px; color:#111; background:#fafafa; display:block;}
-        a.card:hover{background:#f0f0f0;}
-        .t{font-size:18px; font-weight:bold; margin:0 0 6px;}
-        .d{color:#555; margin:0; font-size:13px; line-height:1.35;}
+        body{max-width:1040px;background:#f6f3fb;}
+        .hero{display:flex;justify-content:space-between;align-items:center;gap:14px;flex-wrap:wrap;
+              background:linear-gradient(120deg,#5a2ca0 0%,#8b3fb8 55%,#d9822b 100%);color:#fff;
+              border-radius:22px;padding:18px 20px;box-shadow:0 10px 30px rgba(90,44,160,.25);}
+        .brand{display:flex;gap:16px;align-items:center;}
+        .brand img{height:74px;border-radius:14px;box-shadow:0 4px 14px rgba(0,0,0,.25);border:3px solid rgba(255,255,255,.85);}
+        .hero h1{margin:0;font-size:28px;letter-spacing:.3px;}
+        .hero .hi{opacity:.92;font-size:14px;margin-top:2px;}
+        .hero .role{display:inline-block;background:rgba(255,255,255,.22);border-radius:999px;padding:2px 10px;font-size:12px;
+                    font-weight:700;margin-left:6px;}
+        .hero .day{font-size:13px;opacity:.85;margin-top:4px;}
+        .out{background:rgba(255,255,255,.18);color:#fff;border:1px solid rgba(255,255,255,.45);border-radius:999px;
+             padding:8px 16px;text-decoration:none;font-weight:700;}
+        .out:hover{background:rgba(255,255,255,.3);}
+        .cards{display:grid;grid-template-columns:repeat(3,minmax(220px,1fr));gap:16px;margin-top:20px;}
+        @media (max-width:820px){.cards{grid-template-columns:1fr 1fr;}}
+        @media (max-width:540px){.cards{grid-template-columns:1fr;}}
+        a.card{position:relative;display:flex;gap:14px;align-items:flex-start;border-radius:18px;padding:18px 16px;
+               background:#fff;color:#1d1530;text-decoration:none;border:1px solid #ece6f6;overflow:hidden;
+               box-shadow:0 2px 8px rgba(30,10,60,.06);transition:transform .15s,box-shadow .15s;}
+        a.card:before{content:'';position:absolute;left:0;top:0;bottom:0;width:6px;background:var(--k);}
+        a.card:hover{transform:translateY(-3px);box-shadow:0 10px 24px rgba(30,10,60,.14);}
+        .ic{flex:0 0 auto;width:54px;height:54px;border-radius:16px;display:flex;align-items:center;justify-content:center;
+            font-size:28px;background:var(--bg);}
+        .t{font-size:18px;font-weight:800;margin:2px 0 5px;}
+        .d{color:#5d5670;margin:0;font-size:13px;line-height:1.4;}
+        .go{position:absolute;right:14px;bottom:12px;color:var(--k);font-weight:800;font-size:18px;opacity:0;transition:opacity .15s,right .15s;}
+        a.card:hover .go{opacity:1;right:10px;}
         .holiday-bg{background:#ffe3ec;}
-      .holiday-bg table tr{background:#fff;}
-    </style>
+        .holiday-bg table tr{background:#fff;}
+      </style>
     </head>
     <body>
-      <div class="top">
+      <div class="hero">
         <div class="brand">
           <img src="{{ url_for('static', filename='img/pora_logo.png') }}" alt="PORA">
           <div>
-            <h1 style="margin:0;">PORA - Panel</h1>
-            <div class="muted">Usuario: <b>{{username}}</b> ({{role}})</div>
+            <h1>PORA · Panel</h1>
+            <div class="hi">Hola, <b>{{username}}</b><span class="role">{{role}}</span></div>
+            <div class="day" id="hoy"></div>
           </div>
         </div>
-        <div><a class="btn" href="{{ url_for('logout') }}">Salir</a></div>
+        <a class="out" href="{{ url_for('logout') }}">Salir</a>
       </div>
+      <script>
+        (function(){var d=new Date(),s=d.toLocaleDateString('es-AR',{weekday:'long',day:'numeric',month:'long'});
+          document.getElementById('hoy').textContent=s.charAt(0).toUpperCase()+s.slice(1);})();
+      </script>
 
       <div class="cards">
-        <a class="card" href="{{ url_for('caja_index') }}">
-          <p class="t">Control de Caja</p>
-          <p class="d">Turnos, cierres, edicion, export e import.</p>
+        <a class="card" style="--k:#16a34a;--bg:#e8f7ee" href="{{ url_for('caja_index') }}">
+          <div class="ic">💰</div><div><p class="t">Control de Caja</p>
+          <p class="d">Turnos, cierres, edición, export e import.</p></div><span class="go">→</span>
         </a>
 
-        <a class="card" href="{{ url_for('asistencia') }}">
-          <p class="t">Asistencia</p>
-          <p class="d">Carga diaria + resumen + export + import.</p>
+        <a class="card" style="--k:#2563eb;--bg:#e8effd" href="{{ url_for('asistencia') }}">
+          <div class="ic">🕘</div><div><p class="t">Asistencia</p>
+          <p class="d">Carga diaria, quincena, recibos y horarios.</p></div><span class="go">→</span>
         </a>
 
         {% if show_pos %}
-        <a class="card" href="{{ url_for('pos_index') }}">
-          <p class="t">Ventas</p>
-          <p class="d">Mostrador: balanza, lector de códigos y botones rápidos.</p>
+        <a class="card" style="--k:#d9822b;--bg:#fdf1e3" href="{{ url_for('pos_index') }}">
+          <div class="ic">🛒</div><div><p class="t">Ventas</p>
+          <p class="d">Mostrador: balanza, lector de códigos, favoritos y resumen del día.</p></div><span class="go">→</span>
         </a>
         {% endif %}
 
-        <a class="card" href="{{ url_for('stock') }}">
-          <p class="t">Control de Stock</p>
-          <p class="d">En construccion.</p>
-        </a>
-  
-        <a class="card" href="{{ url_for('m_login') }}">
-          <p class="t">PORA Mobile</p>
-          <p class="d">Portal movil (PIN): adelantos, asistencia (futuro), stock (futuro).</p>
+        <a class="card" style="--k:#8b5cf6;--bg:#f1ebfe" href="{{ url_for('m_login') }}">
+          <div class="ic">📱</div><div><p class="t">PORA Mobile</p>
+          <p class="d">La app del celular: marcar, producción, merma, quincena y adelantos.</p></div><span class="go">→</span>
         </a>
 
         {% if role == 'admin' %}
-        <a class="card" href="{{ url_for('admin_pin_mobile') }}">
-          <p class="t">PIN Mobile</p>
-          <p class="d">Asignar / cambiar PIN de acceso para el portal movil.</p>
+        <a class="card" style="--k:#db2777;--bg:#fde8f1" href="{{ url_for('admin_pin_mobile') }}">
+          <div class="ic">🔐</div><div><p class="t">PIN Mobile</p>
+          <p class="d">Asignar o cambiar el PIN de cada uno para la app.</p></div><span class="go">→</span>
         </a>
         {% endif %}
 
-        <a class="card" href="{{ url_for('wholesale_index') }}">
-          <p class="t">Mayoristas</p>
-          <p class="d">Clientes, productos, pedidos y entregas mayoristas.</p>
+        <a class="card" style="--k:#0f766e;--bg:#e3f4f2" href="{{ url_for('wholesale_index') }}">
+          <div class="ic">🚚</div><div><p class="t">Mayoristas</p>
+          <p class="d">Clientes, productos, pedidos y entregas mayoristas.</p></div><span class="go">→</span>
         </a>
 
       </div>
