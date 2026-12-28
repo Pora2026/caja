@@ -184,7 +184,14 @@ def load_seed(replace_prices: bool = False) -> tuple[int, int]:
                            in_stock=it["category"] not in ("Bebidas", "Cafetería", "Combos", "Licuados"))
             db.session.add(p)
             new += 1
-        elif replace_prices:
+        else:
+            if "?" in (p.name or "") and "?" not in it["name"]:
+                p.name = it["name"]
+                updated += 1
+            if "?" in (p.description or "") and it.get("description"):
+                p.description = it["description"]
+            if not replace_prices:
+                continue
             p.cost, p.price = it.get("cost"), it["price"]
             p.price_apps, p.price_wholesale = it.get("price_apps"), it.get("price_wholesale")
             updated += 1
