@@ -16,6 +16,8 @@ from flask import (
 )
 from openpyxl import Workbook, load_workbook
 
+from services.pos_service import mp_pct_for_shift
+
 
 def _resolve_imported_retirado(shift_data: dict, close_data: dict | None = None) -> int:
     """Devuelve el valor que debe guardarse en Shift.sales_cash (retirado)."""
@@ -483,6 +485,9 @@ def register_caja_routes(
         <div>
           Ventas Mercado Pago:<br>
           <input type="number" name="sales_mp" min="0" value="{{s.sales_mp}}" {{'disabled' if s.status=='CLOSED' else ''}} id="mp_input">
+          <div class="muted" style="margin-top:4px;font-size:12px;">Descuento MP ({{ mp_rate.pct }} %): <b id="mp_fee_lbl">-</b><br>
+            Te queda: <b id="mp_net_lbl">-</b><br>
+            <span title="IIBB {{ mp_rate.iibb }} % + cargo {{ mp_rate.fee_pct }} %">{{ 'según cómo cobraron en Ventas' if mp_rate.from_sales else 'IIBB + cargo de dinero en cuenta' }}</span></div>
         </div>
         <div>
           Ventas Pedidos Ya:<br>
@@ -642,6 +647,7 @@ def register_caja_routes(
         <div><b>Egresos total:</b> <span id="egresos_total_lbl">{{ egresos_total|money }}</span></div>
         <div><b>Ingreso total (bruto):</b> <span id="ingreso_bruto_lbl">{{ ingreso_bruto|money }}</span></div>
         <div><b>Ingreso neto:</b> <span id="ingreso_neto_lbl">{{ ingreso_neto|money }}</span></div>
+      <div><b>Ingreso neto después de MP:</b> <span id="ingreso_neto_mp_lbl">-</span> <span class="muted">(estimado)</span></div>
         <div><b>Efectivo disponible:</b> <span id="ef_disp_lbl">{{ efectivo_disponible|money }}</span></div>
       </div>
       <div class="muted" style="margin-top:6px;">
@@ -998,6 +1004,10 @@ def register_caja_routes(
           efNetoLbl.textContent = fmtMoney(efectivoNeto);
           ingresoBrutoLbl.textContent = fmtMoney(ingresoBruto);
           ingresoNetoLbl.textContent = fmtMoney(ingresoNeto);
+          const mpFee = Math.round(mp * {{ mp_rate.pct }} / 100);
+          document.getElementById("mp_fee_lbl").textContent = "-" + fmtMoney(mpFee);
+          document.getElementById("mp_net_lbl").textContent = fmtMoney(mp - mpFee);
+          document.getElementById("ingreso_neto_mp_lbl").textContent = fmtMoney(ingresoNeto - mpFee);
           efDispLbl.textContent = fmtMoney(retirado);
         }
 
@@ -1422,7 +1432,8 @@ def register_caja_routes(
             efectivo_disponible=efectivo_disponible,
             can_edit=can_edit,
             delivery_payload_json=json.dumps(delivery_payload),
-            delivery_shift_presets_json=json.dumps(DELIVERY_SHIFT_PRESETS)
+            delivery_shift_presets_json=json.dumps(DELIVERY_SHIFT_PRESETS),
+            mp_rate=mp_pct_for_shift(s.day, s.turn),
         )
 
     @app.route("/caja/shift/<int:id>/delivery_draft", methods=["POST"])

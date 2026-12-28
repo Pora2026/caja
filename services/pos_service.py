@@ -13,12 +13,20 @@ CHANNELS = {"LOCAL": "Local", "PEDIDOSYA": "PedidosYa", "RAPPI": "Rappi", "MAYOR
 # Consumo del personal: no entra plata, baja el stock y se descuenta del sueldo.
 INTERNAL_CHANNELS = ("INT_LOCAL", "INT_LLEVAR")
 TAKEAWAY_DISCOUNT = 0.20  # para llevar: 20 % menos que el precio local; en el local: al costo
-PAYMENTS = {"EFECTIVO": "Efectivo", "MP": "Mercado Pago", "BNA": "BNA (acreditación diferida)",
+PAYMENTS = {"EFECTIVO": "Efectivo", "MP": "Mercado Pago", "MP_DEB": "MP débito", "MP_CRED": "MP crédito", "BNA": "BNA (acreditación diferida)",
             "PEDIDOSYA": "PedidosYa", "RAPPI": "Rappi", "CONSUMO": "A cuenta del sueldo"}
 # Medios que se pueden usar en cada canal.
-CHANNEL_PAYMENTS = {"LOCAL": ("EFECTIVO", "MP", "BNA"), "MAYORISTA": ("EFECTIVO", "MP", "BNA"),
+CHANNEL_PAYMENTS = {"LOCAL": ("EFECTIVO", "MP", "MP_DEB", "MP_CRED", "BNA"),
+                    "MAYORISTA": ("EFECTIVO", "MP", "MP_DEB", "MP_CRED", "BNA"),
                     "PEDIDOSYA": ("PEDIDOSYA",), "RAPPI": ("RAPPI",),
                     "INT_LOCAL": ("CONSUMO",), "INT_LLEVAR": ("CONSUMO",)}
+MP_PAYMENTS = ("MP", "MP_DEB", "MP_CRED")
+# Descuentos de Mercado Pago (en %, con IVA). Se editan en Productos y precios.
+# IIBB (SIRTAC) sale del padrón de cada mes. Cargo: 0,8 % + IVA dinero en cuenta, 1,35 % + IVA débito,
+# 5,99 % + IVA crédito al instante (tarifas de dic/2026, comprobadas con cobros reales del local).
+RATE_DEFAULTS = {"iibb": 2.5, "MP": 0.968, "MP_DEB": 1.6335, "MP_CRED": 7.2479, "cash_disc": 10.0}
+RATE_LABELS = {"iibb": "Retención IIBB (SIRTAC)", "MP": "Cargo MP dinero en cuenta",
+               "MP_DEB": "Cargo MP débito", "MP_CRED": "Cargo MP crédito", "cash_disc": "Descuento por pago en efectivo"}
 DELIVERY_KEY = "pos_delivery_v1"  # PaySetting: ya se crearon los productos y la categoría Delivery
 STOCK_UNITS = {"KG": "kg", "UNIT": "unidades", "DOCENA": "docenas"}
 PUBLIC_KEY = "pos_public"  # PaySetting: "1" = Ventas y Stock visibles para todos
@@ -72,6 +80,77 @@ def set_margin_g(v) -> int:
         s.value = txt
     db.session.commit()
     return int(txt)
+
+
+def get_rates() -> dict:
+    """Porcentajes de Mercado Pago y del descuento en efectivo."""
+    from models.attendance import PaySetting
+
+    out = dict(RATE_DEFAULTS)
+    try:
+        rows = PaySetting.query.filter(PaySetting.key.in_([f"pos_rate_{k}" for k in out])).all()
+    except Exception:  # noqa: BLE001
+        db.session.rollback()
+        return out
+    for r in rows:
+        try:
+            out[r.key[len("pos_rate_"):]] = float(str(r.value).replace(",", "."))
+        except ValueError:
+            pass
+    return out
+
+
+def set_rates(form) -> dict:
+    from models.attendance import PaySetting
+
+    for k in RATE_DEFAULTS:
+        txt = str(form.get(f"rate_{k}") or "").replace(",", ".").strip()
+        if txt == "":
+            continue
+        try:
+            v = float(txt)
+        except ValueError:
+            raise ValueError(f"{RATE_LABELS[k]}: no es un número.") from None
+        if not 0 <= v <= 50:
+            raise ValueError(f"{RATE_LABELS[k]}: va de 0 a 50 %.")
+        s = db.session.get(PaySetting, f"pos_rate_{k}")
+        if s is None:
+            db.session.add(PaySetting(key=f"pos_rate_{k}", value=str(v)))
+        else:
+            s.value = str(v)
+    db.session.commit()
+    return get_rates()
+
+
+def mp_fees(by_payment: dict, rates: dict | None = None) -> dict:
+    """Lo que Mercado Pago descuenta, estimado: IIBB + cargo de cada tipo de cobro."""
+    rates = rates or get_rates()
+    rows, gross, iibb, fee = [], 0, 0, 0
+    for k in MP_PAYMENTS:
+        g = int(by_payment.get(k, 0) or 0)
+        if not g:
+            continue
+        i, f = round(g * rates["iibb"] / 100), round(g * rates[k] / 100)
+        rows.append({"key": k, "gross": g, "iibb": i, "fee": f, "net": g - i - f})
+        gross, iibb, fee = gross + g, iibb + i, fee + f
+    return {"rows": rows, "gross": gross, "iibb": iibb, "fee": fee, "net": gross - iibb - fee,
+            "pct": round((iibb + fee) * 100 / gross, 2) if gross else round(rates["iibb"] + rates["MP"], 2)}
+
+
+def mp_pct_for_shift(day: date, turn: str) -> dict:
+    """% que descuenta MP en un turno, según cómo cobraron en Ventas (si no hay ventas: dinero en cuenta)."""
+    rates = get_rates()
+    by_pay = {k: 0 for k in MP_PAYMENTS}
+    try:
+        for s in PosSale.query.filter(PosSale.day == day, PosSale.status == "OK",
+                                      PosSale.payment.in_(MP_PAYMENTS)).all():
+            if (_hour_local(s.created_at) < 14) == (turn == "MORNING"):
+                by_pay[s.payment] += int(s.total or 0)
+    except Exception:  # noqa: BLE001
+        db.session.rollback()
+    f = mp_fees(by_pay, rates)
+    return {"pct": f["pct"], "from_sales": bool(f["gross"]), "iibb": rates["iibb"],
+            "fee_pct": round(f["pct"] - rates["iibb"], 3)}
 
 
 def charged_grams(real_g: int, margin_g: int) -> int:
@@ -328,7 +407,7 @@ def create_sale(payload: dict, seller: str, today: date, group_fn=None) -> PosSa
                    note=(payload.get("note") or "").strip()[:200] or None)
     db.session.add(sale)
     db.session.flush()
-    total = 0
+    total = disc_base = 0
     margin = get_margin_g()
     for ln in lines[:60]:
         p = db.session.get(PosProduct, int(ln.get("product_id") or 0))
@@ -370,6 +449,17 @@ def create_sale(payload: dict, seller: str, today: date, group_fn=None) -> PosSa
                                    unit_price=unit_price, unit_cost=p.cost, total=amount,
                                    real_g=real_g, fixed_amount=fixed))
         total += amount
+        if p.category != "Delivery":
+            disc_base += amount
+    if payload.get("cash_discount"):
+        if channel != "LOCAL" or payment != "EFECTIVO":
+            raise ValueError("El descuento es solo para ventas del local pagadas en efectivo.")
+        pct = get_rates()["cash_disc"]
+        disc = int(round(disc_base * pct / 100))
+        if disc > 0:
+            db.session.add(PosSaleItem(sale_id=sale.id, product_id=None, name=f"Descuento {pct:g} % efectivo",
+                                       qty=1, unit_price=-disc, unit_cost=None, total=-disc))
+            total -= disc
     sale.total = total
     if channel in INTERNAL_CHANNELS:
         consumer = (payload.get("consumer") or "").strip()
@@ -504,8 +594,12 @@ def sales_report(day: date) -> dict:
         r["total"] += s.total
         by_turn["MORNING" if _hour_local(s.created_at) < 14 else "AFTERNOON"] += s.total
     prods, cost_total, cost_missing, manual = {}, 0, 0, 0
-    gift_g, gift_value, by_amount = 0, 0, 0
+    gift_g, gift_value, by_amount, cash_disc, cash_disc_n = 0, 0, 0, 0, 0
     for it in items:
+        if it.product_id is None:  # descuento por pago en efectivo
+            cash_disc += -it.total
+            cash_disc_n += 1
+            continue
         if it.real_g and it.weight_g and it.real_g > it.weight_g:
             gift_g += it.real_g - it.weight_g
             gift_value += round(it.unit_price * (it.real_g - it.weight_g) / 1000)
@@ -545,6 +639,8 @@ def sales_report(day: date) -> dict:
         "internal_total": sum(s.total for s in internal),
         "voided": [s for s in sales if s.status != "OK"],
         "caja": caja, "has_caja": bool(shifts),
+        "mp_total": sum(by_pay.get(k, 0) for k in MP_PAYMENTS), "mp": mp_fees(by_pay),
+        "cash_disc": cash_disc, "cash_disc_n": cash_disc_n,
     }
 
 

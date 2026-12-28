@@ -11,6 +11,9 @@ from extensions import db
 from models.pos import PosCategory, PosProduct, PosSale, PosSaleItem, StockEntry
 from services.attendance_quick_service import local_today
 from services.pos_service import (
+    RATE_LABELS,
+    get_rates,
+    set_rates,
     CHANNEL_PAYMENTS,
     CHANNELS,
     PAYMENTS,
@@ -113,6 +116,11 @@ POS_HTML = r"""
   .pay button.bna{background:#1f5fa8;}
   .pay button.app{background:#c2410c;}
 .pay button.int{background:#0f766e;}
+.pay button.card{background:#0369a1;}
+#disc-btn{display:none;width:100%;margin:6px 0;padding:9px;border-radius:10px;border:2px dashed #15803d;background:#fff;color:#15803d;font-weight:700;cursor:pointer;}
+#disc-btn.show{display:block;}
+#disc-btn.on{border-style:solid;background:#dcfce7;}
+tr.disc td{color:#15803d;font-weight:700;}
 .chan button.int{border-color:#0f766e;color:#0f766e;}
 .chan button.int.sel{border:2px solid #0f766e;background:#e6f7f4;}
 #consumer-box{display:none;margin-top:6px;padding:6px 8px;border-radius:10px;background:#e6f7f4;color:#134e48;font-size:13px;}
@@ -225,13 +233,15 @@ POS_HTML = r"""
   <div class="row2">
     Atiende <select id="seller">{% for s in sellers %}<option>{{ s }}</option>{% endfor %}</select>
     <div class="chan" id="chan">
-      {% for k, v in channels.items() %}<button type="button" data-ch="{{ k }}" class="{{ 'int' if k.startswith('INT_') else '' }}">{{ {'INT_LOCAL': '🍽 Consumo interno · local', 'INT_LLEVAR': '🛍 Consumo interno · llevar'}.get(k, v) }}</button>{% endfor %}
+      {% for k, v in channels.items() if k != 'INT_LLEVAR' %}<button type="button" data-ch="{{ k }}" class="{{ 'int' if k.startswith('INT_') else '' }}">{{ '🍽 Consumo interno' if k == 'INT_LOCAL' else v }}</button>{% endfor %}
     </div>
   </div>
-  <div id="consumer-box">De quién es el consumo <select id="consumer"><option value="">Elegí</option>{% for s in sellers %}<option>{{ s }}</option>{% endfor %}</select>
+  <div id="consumer-box"><select id="int-mode"><option value="INT_LOCAL">En el local (al costo)</option><option value="INT_LLEVAR">Para llevar (20 % menos)</option></select>
+    · De quién <select id="consumer"><option value="">Elegí</option>{% for s in sellers %}<option>{{ s }}</option>{% endfor %}</select>
     <span id="consumer-hint"></span></div>
   <table class="cart" id="cart"></table>
   <div class="total"><span>Total</span><span id="total">$ 0</span></div>
+  <button type="button" id="disc-btn"></button>
   <div class="pay" id="pay"></div>
   <div class="msg" id="msg"></div>
   <hr>
@@ -262,6 +272,13 @@ POS_HTML = r"""
     <button class="btn" type="button" id="wm-real" style="padding:14px 6px;font-size:16px;"></button>
     <button class="btn" type="button" id="wm-round" style="padding:14px 6px;font-size:16px;"></button></div>
   <div class="mrow" style="justify-content:center;"><button class="btn2" type="button" id="wm-x">Volver a pesar</button></div>
+</div></div>
+<div class="modal" id="card-modal"><div class="mbox" style="text-align:center;">
+  <h3>💳 Mercado Pago con tarjeta</h3>
+  <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;">
+    <button class="btn" type="button" id="cm-deb" style="padding:14px 6px;font-size:16px;">Débito</button>
+    <button class="btn" type="button" id="cm-cred" style="padding:14px 6px;font-size:16px;">Crédito</button></div>
+  <div class="mrow" style="justify-content:center;"><button class="btn2" type="button" id="cm-x">Cancelar</button></div>
 </div></div>
 <div class="modal" id="price-modal"><div class="mbox">
   <h3 id="pm-name"></h3>
@@ -429,11 +446,14 @@ function priceOf(p, ch){ ch = ch || T().channel;
   if(ch==='INT_LLEVAR') return p.price ? Math.round(p.price*0.8) : null;
   return ch==='PEDIDOSYA'||ch==='RAPPI' ? p.price_apps : (ch==='MAYORISTA' ? (p.price_wholesale||p.price) : p.price); }
 const isInt = ch => ch==='INT_LOCAL' || ch==='INT_LLEVAR';
+const CASH_DISC = {{ cash_disc }};
+function discOf(t){ if(!t.disc || t.channel!=='LOCAL') return 0;
+  return Math.round(t.cart.reduce((a,l)=>a+(byId[l.product_id].cat==='Delivery'?0:(lineTotal(l, t.channel)||0)),0)*CASH_DISC/100); }
 function say(t, ok){ const m=$('msg'); m.textContent=t; m.className='msg '+(ok?'ok':'err'); if(ok){setTimeout(()=>{if(m.textContent===t)m.textContent='';},2500);} }
 function lineTotal(l, ch){ const p=byId[l.product_id], pr=priceOf(p, ch); if(pr==null) return null;
   if(p.unit==='KG' && l.amount) return l.amount;
   return p.unit==='KG' ? pr*l.weight_g/1000 : pr*l.qty; }
-function tabTotal(t){ return t.cart.reduce((a,l)=>a+(lineTotal(l, t.channel)||0),0); }
+function tabTotal(t){ return t.cart.reduce((a,l)=>a+(lineTotal(l, t.channel)||0),0) - discOf(t); }
 function renderTabs(){
   const box=$('tabs'); box.innerHTML='';
   tabs.forEach((t,i)=>{ const b=document.createElement('button'); b.className=i===cur?'sel':'';
@@ -445,7 +465,8 @@ function renderTabs(){
 }
 function render(){
   const t=T(); renderTabs();
-  $('seller').value = t.seller; document.querySelectorAll('#chan button').forEach(b=>b.classList.toggle('sel', b.dataset.ch===t.channel));
+  $('seller').value = t.seller; document.querySelectorAll('#chan button').forEach(b=>b.classList.toggle('sel', b.dataset.ch===t.channel || (isInt(t.channel) && b.dataset.ch==='INT_LOCAL')));
+  if(isInt(t.channel)) $('int-mode').value=t.channel;
   $('consumer-box').classList.toggle('on', isInt(t.channel)); $('consumer').value = t.consumer || '';
   $('consumer-hint').textContent = t.channel==='INT_LOCAL' ? '· al costo · se descuenta del sueldo' : (t.channel==='INT_LLEVAR' ? '· 20 % menos · se descuenta del sueldo' : '');
   const tb=$('cart'); tb.innerHTML=''; let total=0, missing=false;
@@ -457,9 +478,13 @@ function render(){
     const qty = p.unit==='KG' ? '' : `<button data-q="${i}" data-d="-1">−</button> ${l.qty} <button data-q="${i}" data-d="1">+</button>`;
     tb.insertAdjacentHTML('beforeend', `<tr><td>${what}</td><td class="r">${qty}</td><td class="r">${lt==null?'sin precio':money(lt)}</td><td><button data-rm="${i}">✕</button></td></tr>`);
   });
+  const disc=discOf(t); if(disc){ total-=disc; tb.insertAdjacentHTML('beforeend', `<tr class="disc"><td>Descuento ${CASH_DISC} % efectivo</td><td></td><td class="r">−${money(disc)}</td><td></td></tr>`); }
+  const db=$('disc-btn'); db.classList.toggle('show', t.channel==='LOCAL' && t.cart.length>0); db.classList.toggle('on', !!t.disc && t.channel==='LOCAL');
+  db.textContent = t.disc ? `🏷 Descuento ${CASH_DISC} % efectivo aplicado (tocá para sacarlo)` : `🏷 Aplicar descuento ${CASH_DISC} % efectivo`;
   $('total').textContent = money(total);
   const pay=$('pay'); pay.innerHTML='';
-  CH_PAY[t.channel].forEach(k=>{ const b=document.createElement('button'); b.textContent=PAYMENTS[k]; b.className=(k==='BNA'?'bna':(k==='PEDIDOSYA'||k==='RAPPI'?'app':(k==='CONSUMO'?'int':''))); b.disabled=!t.cart.length||missing||(isInt(t.channel)&&!t.consumer); b.onclick=()=>checkout(k); pay.appendChild(b); });
+  CH_PAY[t.channel].forEach(k=>{ if(k==='MP_CRED') return; const b=document.createElement('button'); b.textContent=(k==='MP_DEB'?'💳 MP tarjeta':PAYMENTS[k]); b.className=(k==='BNA'?'bna':(k==='PEDIDOSYA'||k==='RAPPI'?'app':(k==='CONSUMO'?'int':(k==='MP_DEB'?'card':'')))); b.disabled=!t.cart.length||missing||(isInt(t.channel)&&!t.consumer)||(!!disc&&k!=='EFECTIVO');
+    b.onclick=()=>{ if(k==='MP_DEB'){ $('card-modal').classList.add('on'); return; } checkout(k); }; pay.appendChild(b); });
   if(missing) say(isInt(t.channel) ? 'Hay productos sin costo cargado para consumo interno.' : 'Hay productos sin precio para este canal.', false);
   showCat(curCat); persist();
 }
@@ -517,10 +542,15 @@ document.addEventListener('click', e=>{
     commit(manual ? grams : chargeG(grams)); return; }
   const rm=e.target.closest('[data-rm]'); if(rm){ T().cart.splice(+rm.dataset.rm,1); render(); return; }
   const q=e.target.closest('[data-q]'); if(q){ const l=T().cart[+q.dataset.q]; l.qty+=(+q.dataset.d); if(l.qty<1) T().cart.splice(+q.dataset.q,1); render(); return; }
-  const ch=e.target.closest('[data-ch]'); if(ch){ T().channel=ch.dataset.ch; render(); }
+  const ch=e.target.closest('[data-ch]'); if(ch){ if(!(ch.dataset.ch==='INT_LOCAL' && isInt(T().channel))) T().channel=ch.dataset.ch; render(); }
 });
 $('seller').onchange=()=>{ T().seller=$('seller').value; render(); };
 $('consumer').onchange=()=>{ T().consumer=$('consumer').value; render(); };
+$('int-mode').onchange=()=>{ T().channel=$('int-mode').value; render(); };
+$('disc-btn').onclick=()=>{ T().disc=!T().disc; render(); };
+$('cm-deb').onclick=()=>{ $('card-modal').classList.remove('on'); checkout('MP_DEB'); };
+$('cm-cred').onclick=()=>{ $('card-modal').classList.remove('on'); checkout('MP_CRED'); };
+$('cm-x').onclick=()=>$('card-modal').classList.remove('on');
 // Lector de códigos: escribe el número y manda Enter.
 $('scan').addEventListener('keydown', e=>{
   if(e.key!=='Enter') return; e.preventDefault();
@@ -545,7 +575,7 @@ async function checkout(pay){
   const t=T(); document.querySelectorAll('#pay button').forEach(b=>b.disabled=true);
   try{
     const r=await fetch('{{ url_for("pos_api_sale") }}',{method:'POST',headers:{'Content-Type':'application/json'},credentials:'same-origin',
-      body:JSON.stringify({channel:t.channel, payment:pay, seller:t.seller, consumer:isInt(t.channel)?(t.consumer||''):'', items:t.cart})});
+      body:JSON.stringify({channel:t.channel, payment:pay, seller:t.seller, consumer:isInt(t.channel)?(t.consumer||''):'', cash_discount:!!(t.disc&&t.channel==='LOCAL'&&pay==='EFECTIVO'), items:t.cart})});
     const j=await r.json();
     if(!j.ok){ say(j.error||'No se pudo guardar.', false); render(); return; }
     const done=t.name; if(tabs.length>1){ tabs.splice(cur,1); cur=Math.max(0,cur-1); } else { tabs[0]=newTab(); }
@@ -644,8 +674,8 @@ REPORT_HTML = """
 <table class="t">
   <tr><th>Medio</th><th class="r">Ventas (pantalla)</th><th class="r">Cierre de caja (a mano)</th><th class="r">Diferencia</th></tr>
   {% for k in ['EFECTIVO','MP','BNA','PEDIDOSYA','RAPPI'] %}
-    {% set a = r.by_payment.get(k, 0) %}{% set b = r.caja.get(k, 0) %}{% set d = b - a %}
-    <tr><td>{{ payments[k] }}</td><td class="r">{{ money(a) }}</td><td class="r">{{ money(b) if r.has_caja else '—' }}</td>
+    {% set a = r.mp_total if k == 'MP' else r.by_payment.get(k, 0) %}{% set b = r.caja.get(k, 0) %}{% set d = b - a %}
+    <tr><td>{{ payments[k] }}{% if k == 'MP' %} (todo){% endif %}</td><td class="r">{{ money(a) }}</td><td class="r">{{ money(b) if r.has_caja else '—' }}</td>
       <td class="r {{ 'ok' if d == 0 else ('warn' if d > 0 else 'bad') }}">{% if r.has_caja %}{{ ('+' if d > 0 else '') ~ money(d) }}{% else %}—{% endif %}</td></tr>
   {% endfor %}
   {% set ta = r.total %}{% set tb = r.caja.values()|sum %}
@@ -656,6 +686,15 @@ REPORT_HTML = """
   <span class="ok">0</span>: coincide · <span class="warn">+</span>: el cierre tiene más (ventas sin cargar en la pantalla) ·
   <span class="bad">−</span>: la pantalla tiene más (falta en el cierre o se anotó en otro medio).
   {% if not r.has_caja %}Ese día todavía no tiene cierre de caja.{% endif %}</div>
+
+{% if r.mp.rows %}<h3>Mercado Pago: lo que descuenta (estimado)</h3>
+<table class="t"><tr><th>Cobro</th><th class="r">Cobrado</th><th class="r">IIBB</th><th class="r">Cargo MP</th><th class="r">Te queda</th></tr>
+  {% for m in r.mp.rows %}<tr><td>{{ payments[m.key] }}</td><td class="r">{{ money(m.gross) }}</td><td class="r">−{{ money(m.iibb) }}</td>
+    <td class="r">−{{ money(m.fee) }}</td><td class="r">{{ money(m.net) }}</td></tr>{% endfor %}
+  <tr><th>Total ({{ r.mp.pct }} %)</th><th class="r">{{ money(r.mp.gross) }}</th><th class="r">−{{ money(r.mp.iibb) }}</th>
+    <th class="r">−{{ money(r.mp.fee) }}</th><th class="r">{{ money(r.mp.net) }}</th></tr>
+</table>{% endif %}
+{% if r.cash_disc %}<div class="muted">🏷 Descuento en efectivo: <b>{{ money(r.cash_disc) }}</b> en {{ r.cash_disc_n }} venta(s).</div>{% endif %}
 
 <div class="two">
   <div><h3>Por turno</h3>
@@ -729,6 +768,11 @@ PRODUCTS_HTML = """
   <label><input type="checkbox" name="on" value="1" {% if public %}checked{% endif %} onchange="this.form.submit()">
   Mostrar Ventas y Stock a supervisores y colaboradores</label>
   <span class="muted">{{ 'Hoy lo ven todos.' if public else 'Hoy lo ves solo vos.' }}</span></form>{% endif %}
+<form method="post" class="box" style="margin:8px 0;"><input type="hidden" name="action" value="rates">
+  <b>Descuentos (%)</b>
+  {% for k, lbl in rate_labels.items() %}<label style="margin-left:10px;">{{ lbl }} <input name="rate_{{ k }}" value="{{ '%g'|format(rates[k]) }}" size="5"> %</label>{% endfor %}
+  <button class="btn">Guardar</button>
+  <div class="muted">Los cargos de MP van con IVA. La retención de IIBB sale del padrón de cada mes: miralo en un cobro de MP.</div></form>
 <form method="post" class="box" style="margin:8px 0;"><input type="hidden" name="action" value="margin">
   <b>Margen del chipá por peso:</b> <input name="margin" value="{{ margin_g }}" size="3" inputmode="numeric"> g
   <button class="btn">Guardar</button>
@@ -1036,7 +1080,7 @@ def register_pos_routes(app, *, login_required, current_user, BASE_CSS, attendan
             photo_url_json=json.dumps(url_for("pos_index") + "/foto"),
             photo_api_json=json.dumps(url_for("pos_api_photo")),
             fav_api_json=json.dumps(url_for("pos_api_fav")), price_api_json=json.dumps(url_for("pos_api_price")),
-            margin_g=get_margin_g(),
+            margin_g=get_margin_g(), cash_disc=f"{get_rates()['cash_disc']:g}",
         )
 
     @app.route("/ventas/foto/<kind>/<int:ref_id>", endpoint="pos_photo")
@@ -1170,7 +1214,10 @@ def register_pos_routes(app, *, login_required, current_user, BASE_CSS, attendan
         if request.method == "POST":
             action = request.form.get("action") or ""
             try:
-                if action == "margin":
+                if action == "rates":
+                    set_rates(request.form)
+                    msg = "Descuentos guardados."
+                elif action == "margin":
                     msg = f"Margen guardado: {set_margin_g(request.form.get('margin'))} g."
                 elif action == "public":
                     if me.role != "admin":
@@ -1257,7 +1304,7 @@ def register_pos_routes(app, *, login_required, current_user, BASE_CSS, attendan
                      "is_active": c.is_active, "img": cimg.get(c.id)} for c in cat_objs]
         cats = sorted({p.category for p in rows} | {m for c in cat_objs for m in members_of(c)})
         return render_template_string(PRODUCTS_HTML, base_css=BASE_CSS, rows=rows, categories=cats, msg=msg, err=err,
-                                      public=is_public(), is_admin=(me.role == "admin"), stock_units=STOCK_UNITS, margin_g=get_margin_g(),
+                                      public=is_public(), is_admin=(me.role == "admin"), stock_units=STOCK_UNITS, margin_g=get_margin_g(), rates=get_rates(), rate_labels=RATE_LABELS,
                                       cat_rows=cat_rows, pimg=image_versions("prod"))
 
     @app.route("/ventas/stock", methods=["GET", "POST"], endpoint="pos_stock")

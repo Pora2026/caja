@@ -106,6 +106,29 @@ with app.app_context():
     PosSale.query.get(j["id"]).status = "ANULADA"
     A.db.session.commit()
 
+import re as _re  # noqa: E402
+# Descuento 10 % efectivo (no se aplica al delivery) y MP con tarjeta
+assert not c.post("/ventas/api/venta", json={"channel": "LOCAL", "payment": "MP", "cash_discount": True,
+                                             "items": [{"product_id": ids[1]}]}).get_json()["ok"]
+j = c.post("/ventas/api/venta", json={"channel": "LOCAL", "payment": "EFECTIVO", "cash_discount": True,
+                                      "items": [{"product_id": ids[1], "qty": 2}, {"product_id": delivery[1101]}]}).get_json()
+assert j["ok"] and j["total"] == 5600 - 560 + 1500, j
+jd = c.post("/ventas/api/venta", json={"channel": "LOCAL", "payment": "MP_DEB", "items": [{"product_id": ids[1]}]}).get_json()
+jm = c.post("/ventas/api/venta", json={"channel": "LOCAL", "payment": "MP", "items": [{"product_id": ids[1]}]}).get_json()
+assert jd["ok"] and jm["ok"]
+rep = c.get("/ventas/resumen").get_data(as_text=True)
+assert "Mercado Pago: lo que descuenta" in rep and "MP débito" in rep and "Descuento en efectivo" in rep, rep[-1500:]
+assert "Descuento 10 % efectivo" not in "".join(_re.findall(r"<h3>Productos</h3>.*?</table>", rep, _re.S))
+t = c.post("/ventas/productos", data={"action": "rates", "rate_iibb": "3", "rate_cash_disc": "15"}).get_data(as_text=True)
+assert "Descuentos guardados" in t
+from services.pos_service import mp_fees  # noqa: E402
+with app.app_context():
+    f = mp_fees({"MP": 9000, "MP_DEB": 10600})
+    assert f["iibb"] == 270 + 318 and f["fee"] == 87 + 173, f
+    c.post("/ventas/productos", data={"action": "rates", "rate_iibb": "2.5", "rate_cash_disc": "10"})
+for sid in (j["id"], jd["id"], jm["id"]):
+    c.post("/ventas/anular", data={"id": sid, "reason": "prueba"})
+
 # Etiquetas
 r = c.post("/ventas/etiquetas.pdf", data={"price": "1", f"n_{ids[1]}": "3"})
 assert r.status_code == 200 and r.data[:4] == b"%PDF"
