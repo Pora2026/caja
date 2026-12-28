@@ -18,6 +18,7 @@ from services.orders_service import (
     create_order,
     deliver_order,
     describe,
+    ship_txt,
     due_reminders,
     ensure_tables,
     order_items,
@@ -52,7 +53,7 @@ REMINDER_JS = """
   const money=v=>'$ '+Math.round(v).toLocaleString('es-AR');
   function show(){ if(cur||!queue.length) return; cur=queue.shift(); const m=document.getElementById('rem-modal');
     document.getElementById('rem-body').innerHTML=`<b style="font-size:18px;">Pedido #${cur.order} · ${esc(cur.customer)}</b><br>`+
-      `📅 Entrega: <b>${esc(cur.when)}</b><br>📦 ${esc(cur.what)}<br>`+(cur.phone?`📞 ${esc(cur.phone)}<br>`:'')+
+      `📅 Entrega: <b>${esc(cur.when)}</b><br>📦 ${esc(cur.what)}<br>`+(cur.phone?`📞 ${esc(cur.phone)}<br>`:'')+`${cur.ship.startsWith('Env')?'🛵':'🏪'} ${esc(cur.ship)}<br>`+
       (cur.balance?`💰 Falta cobrar: <b>${money(cur.balance)}</b><br>`:'✔ Pagado<br>')+(cur.notes?`📝 ${esc(cur.notes)}`:'');
     document.getElementById('rem-open').href='__ORDERS__#p'+cur.order;
     m.style.display='flex'; beep(); ring=setInterval(beep, 15000);
@@ -102,6 +103,7 @@ ORDERS_HTML = """
   .acts{display:flex;gap:8px;flex-wrap:wrap;margin-top:8px;align-items:center;}
   .acts form{display:flex;gap:6px;align-items:center;margin:0;}
   .rem{font-size:12px;margin-top:4px;} .rem s{color:#999;}
+  .ship-on{visibility:hidden;} #nf.envio .ship-on{visibility:visible;}
   .hist td,.hist th{padding:4px 8px;border-bottom:1px solid #eee;font-size:13px;text-align:left;}
 </style></head>
 <body>
@@ -116,6 +118,13 @@ ORDERS_HTML = """
     <div><label>Cliente</label><input name="customer" required maxlength="80" value="{{ f.customer or '' }}"></div>
     <div><label>Teléfono</label><input name="phone" maxlength="30" inputmode="tel" value="{{ f.phone or '' }}"></div>
     <div><label>Entrega (día y hora)</label><input type="datetime-local" name="deliver_at" required value="{{ f.deliver_at or '' }}"></div>
+  </div>
+  <div class="g2" style="margin-top:12px;">
+    <div><label>Entrega</label><div class="seg">
+      <label><input type="radio" name="shipping" value="RETIRA" checked> 🏪 Retira en el local</label>
+      <label><input type="radio" name="shipping" value="ENVIO"> 🛵 Envío (cadetería)</label></div></div>
+    <div class="ship-on"><label>Tipo de envío</label><select name="delivery_id" id="dlv">{% for d in deliveries %}<option value="{{ d.id }}">{{ d.name }} · {{ money(d.price) }}</option>{% endfor %}</select></div>
+    <div class="ship-on"><label>Dirección</label><input name="address" id="addr" maxlength="150" placeholder="calle, número, barrio" value="{{ f.address or '' }}"></div>
   </div>
   <label style="margin-top:12px;">Productos</label>
   <div id="lines"></div>
@@ -151,6 +160,7 @@ ORDERS_HTML = """
       {% if o.phone %} · <a href="https://wa.me/{{ o.wa }}" target="_blank">📞 {{ o.phone }}</a>{% endif %}</div>
       <div><b>{{ o.when }}</b>{% if o.late %} <span class="tag" style="background:#fee2e2;color:#b42318;">atrasado</span>{% endif %}</div></div>
     <div>📦 {{ o.what }}</div>
+    <div>{{ '🛵' if o.envio else '🏪' }} {{ o.ship }}</div>
     <div class="muted">Total {{ money(o.total) }} · Cobrado {{ money(o.paid) }}
       <span class="tag {{ 'total' if o.paid >= o.total else 'sena' }}">{{ 'Pagado' if o.paid >= o.total else 'Seña · falta ' ~ money(o.total - o.paid) }}</span>
       {% if o.notes %} · 📝 {{ o.notes }}{% endif %}</div>
@@ -171,8 +181,8 @@ ORDERS_HTML = """
 {% if not pending %}<div class="muted">No hay pedidos pendientes.</div>{% endif %}
 
 {% if closed %}<h3>Últimos cerrados</h3>
-<table class="hist"><tr><th>#</th><th>Cliente</th><th>Entrega</th><th>Productos</th><th>Total</th><th>Estado</th></tr>
-{% for o in closed %}<tr><td>{{ o.id }}</td><td>{{ o.customer }}</td><td>{{ o.when }}</td><td>{{ o.what }}</td><td>{{ money(o.total) }}</td><td>{{ o.status }}</td></tr>{% endfor %}</table>{% endif %}
+<table class="hist"><tr><th>#</th><th>Cliente</th><th>Entrega</th><th>Productos</th><th>Envío</th><th>Total</th><th>Estado</th></tr>
+{% for o in closed %}<tr><td>{{ o.id }}</td><td>{{ o.customer }}</td><td>{{ o.when }}</td><td>{{ o.what }}</td><td>{{ o.ship }}</td><td>{{ money(o.total) }}</td><td>{{ o.status }}</td></tr>{% endfor %}</table>{% endif %}
 
 <script>
 const PRODS = {{ prods_json|safe }}; const PCT = {{ pct }};
@@ -180,6 +190,7 @@ const money = v => '$ ' + Math.round(v||0).toLocaleString('es-AR');
 const num = s => parseFloat(String(s||'').replace(',', '.')) || 0;
 const opts = '<option value="">Elegí el producto</option>' + PRODS.map(g=>`<optgroup label="${g.cat}">`+g.items.map(p=>`<option value="${p.id}">${p.name} · ${p.unit==='KG'?money(p.price)+' el kg':money(p.price)}</option>`).join('')+'</optgroup>').join('');
 const byId = {}; PRODS.forEach(g=>g.items.forEach(p=>byId[p.id]=p));
+const DLV = {{ dlv_json|safe }};
 function addLine(){ const d=document.createElement('div'); d.className='ln';
   d.innerHTML=`<select class="pp">${opts}</select><input class="qq" inputmode="decimal" value="1"><span class="uu muted">u.</span><span class="tot">$ 0</span><button type="button" class="btn2 xx">✕</button>`;
   document.getElementById('lines').appendChild(d); calc(); }
@@ -188,6 +199,9 @@ function calc(){ let t=0; const items=[];
     d.querySelector('.uu').textContent = p && p.unit==='KG' ? 'kg' : 'u.';
     const a = p ? Math.round(p.price*q) : 0; d.querySelector('.tot').textContent=money(a); t+=a;
     if(p && q>0) items.push({product_id:p.id, qty:q}); });
+  const envio = document.querySelector('[name=shipping]:checked').value==='ENVIO';
+  document.getElementById('nf').classList.toggle('envio', envio); document.getElementById('addr').required = envio;
+  if(envio && items.length) t += DLV[document.getElementById('dlv').value] || 0;
   document.getElementById('items-json').value=JSON.stringify(items);
   const manual=parseInt(String(document.getElementById('total-in').value).replace(/\\D/g,''),10); if(manual>0) t=manual;
   const mode=document.querySelector('[name=pay_mode]:checked').value;
@@ -242,7 +256,7 @@ def register_orders_routes(app, *, login_required, current_user, BASE_CSS):
         return {"id": o.id, "customer": o.customer, "phone": o.phone, "total": o.total, "paid": o.paid,
                 "notes": o.notes, "when": o.deliver_at.strftime("%d/%m %H:%M"), "late": o.deliver_at < now,
                 "wa": _wa(o.phone), "what": describe(o, items),
-                "status": STATUS.get(o.status, o.status),
+                "status": STATUS.get(o.status, o.status), "ship": ship_txt(o, items), "envio": o.shipping == "ENVIO",
                 "rems": [{"txt": r.remind_at.strftime("%d/%m %H:%M"), "done": r.done} for r in rems]}
 
     @app.route("/ventas/pedidos", methods=["GET", "POST"], endpoint="pos_orders")
@@ -283,6 +297,7 @@ def register_orders_routes(app, *, login_required, current_user, BASE_CSS):
             except (ValueError, TypeError, json.JSONDecodeError) as ex:
                 db.session.rollback()
                 err = str(ex)
+        dlv = PosProduct.query.filter_by(category="Delivery", is_active=True).order_by(PosProduct.code).all()
         pending = PosOrder.query.filter_by(status="PENDIENTE").order_by(PosOrder.deliver_at.asc()).all()
         closed = (PosOrder.query.filter(PosOrder.status != "PENDIENTE")
                   .order_by(PosOrder.id.desc()).limit(10).all())
@@ -304,7 +319,8 @@ def register_orders_routes(app, *, login_required, current_user, BASE_CSS):
             groups[-1][1].append(_row(o, items.get(o.id, []), rems.get(o.id, []), now))
         return render_template_string(
             ORDERS_HTML, base_css=BASE_CSS, msg=msg, err=err, f=f, pct=DEPOSIT_PCT, pays=pay_labels(),
-            prods_json=json.dumps(_prods(), ensure_ascii=False), groups=groups, pending=pending,
+            prods_json=json.dumps(_prods(), ensure_ascii=False), deliveries=dlv,
+            dlv_json=json.dumps({str(d.id): d.price for d in dlv}), groups=groups, pending=pending,
             closed=[_row(o, items.get(o.id, []), [], now) for o in closed], money=money,
             reminder_js=reminder_script())
 

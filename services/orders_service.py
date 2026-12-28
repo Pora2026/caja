@@ -18,6 +18,15 @@ def ensure_tables() -> None:
     if not _ready["ok"]:
         for model in (PosOrder, PosOrderItem, PosOrderReminder):
             model.__table__.create(bind=db.engine, checkfirst=True)
+        # Columnas nuevas de pos_order (la tabla ya existe en Render).
+        from sqlalchemy import inspect
+
+        cols = {c["name"] for c in inspect(db.engine).get_columns("pos_order")}
+        with db.engine.begin() as conn:
+            if "shipping" not in cols:
+                conn.exec_driver_sql("ALTER TABLE pos_order ADD COLUMN shipping VARCHAR(8) NOT NULL DEFAULT 'RETIRA'")
+            if "address" not in cols:
+                conn.exec_driver_sql("ALTER TABLE pos_order ADD COLUMN address VARCHAR(150)")
         _ready["ok"] = True
 
 
@@ -75,6 +84,18 @@ def create_order(form: dict, items: list[dict], reminders: list[datetime], user:
         total += amount
     if not lines:
         raise ValueError("Agregá al menos un producto.")
+    shipping = (form.get("shipping") or "RETIRA").upper()
+    if shipping not in ("RETIRA", "ENVIO"):
+        raise ValueError("Elegí si retira o va con envío.")
+    address = (form.get("address") or "").strip()[:150] or None
+    if shipping == "ENVIO":
+        d = db.session.get(PosProduct, int(form.get("delivery_id") or 0))
+        if d is None or d.category != "Delivery":
+            raise ValueError("Elegí el tipo de envío.")
+        if not address:
+            raise ValueError("Falta la dirección del envío.")
+        lines.append((d, 1, d.price))
+        total += d.price
     if (form.get("total") or "").strip():
         total = _money(form.get("total"), "El total")
     mode = (form.get("pay_mode") or "SENA").upper()
@@ -86,7 +107,8 @@ def create_order(form: dict, items: list[dict], reminders: list[datetime], user:
     if paid < 0 or paid > total:
         raise ValueError("La seña no puede ser mayor que el total.")
     order = PosOrder(created_by=user, customer=customer, phone=phone or None, deliver_at=deliver_at, total=total,
-                     paid=paid, pay_mode=mode, notes=(form.get("notes") or "").strip()[:300] or None)
+                     paid=paid, pay_mode=mode, shipping=shipping, address=address if shipping == "ENVIO" else None,
+                     notes=(form.get("notes") or "").strip()[:300] or None)
     db.session.add(order)
     db.session.flush()
     for p, qty, amount in lines:
@@ -163,8 +185,19 @@ def qty_txt(it: PosOrderItem) -> str:
     return f"{q} kg" if it.unit == "KG" else f"{q}"
 
 
+def is_delivery(it: PosOrderItem) -> bool:
+    return str(it.name).startswith("Delivery")
+
+
 def describe(order: PosOrder, items: list[PosOrderItem]) -> str:
-    return ", ".join(f"{qty_txt(i)} {i.name}" for i in items)
+    return ", ".join(f"{qty_txt(i)} {i.name}" for i in items if not is_delivery(i))
+
+
+def ship_txt(order: PosOrder, items: list[PosOrderItem]) -> str:
+    if order.shipping != "ENVIO":
+        return "Retira en el local"
+    d = next((i for i in items if is_delivery(i)), None)
+    return f"Envío a {order.address or '-'}" + (f" ({d.name}, $ " + f"{d.total:,}".replace(",", ".") + ")" if d else "")
 
 
 def due_reminders(now: datetime) -> list[dict]:
@@ -177,7 +210,8 @@ def due_reminders(now: datetime) -> list[dict]:
     items = order_items([o.id for _, o in rows])
     return [{"id": r.id, "order": o.id, "customer": o.customer, "phone": o.phone or "",
              "when": o.deliver_at.strftime("%d/%m %H:%M"), "what": describe(o, items.get(o.id, [])),
-             "balance": max(0, o.total - o.paid), "notes": o.notes or "", "pushed": r.pushed, "r": r} for r, o in rows]
+             "balance": max(0, o.total - o.paid), "notes": o.notes or "",
+             "ship": ship_txt(o, items.get(o.id, [])), "pushed": r.pushed, "r": r} for r, o in rows]
 
 
 def snooze(rem: PosOrderReminder, minutes: int, now: datetime) -> None:
