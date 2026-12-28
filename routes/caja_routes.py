@@ -660,6 +660,7 @@ def register_caja_routes(
     </div>
 
     {% if close %}
+      <div class="muted" style="margin-top:8px;"><a href="{{ url_for('shift_cierre', id=s.id, prueba=1) }}">🧪 Probar el cierre nuevo con este turno (no guarda nada)</a></div>
       <div class="box" style="margin-top:10px;">
         <div class="row">
           <div><b>Retirado:</b> {{ s.sales_cash|money }}</div>

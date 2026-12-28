@@ -92,6 +92,7 @@ class ModelExtractionTests(unittest.TestCase):
             "pos_order_item",
             "pos_order_reminder",
             "shift_audit",
+            "app_order",
         }
         with self.app.app_context():
             db.create_all()
