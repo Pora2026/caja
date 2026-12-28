@@ -1564,7 +1564,8 @@ def register_caja_routes(
     register_cierre_routes(app, login_required=login_required, current_user=current_user, Shift=Shift,
                            ShiftClose=ShiftClose, CashExpense=CashExpense, TURN_NAMES=TURN_NAMES, BASE_CSS=BASE_CSS,
                            backup_caja_local_y_drive=backup_caja_local_y_drive, calc_ending_calc=calc_ending_calc,
-                           caja_sync_day_callback=caja_sync_day_callback)
+                           caja_sync_day_callback=caja_sync_day_callback, CATEGORIES=CATEGORIES,
+                           build_delivery_payload=build_delivery_payload, DELIVERY_SHIFT_PRESETS=DELIVERY_SHIFT_PRESETS)
 
 
     @app.route("/caja/shift/<int:id>/edit_all", methods=["GET","POST"])

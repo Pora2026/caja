@@ -9,6 +9,11 @@ from flask import redirect, render_template_string, request, url_for
 from extensions import db
 from services.cierre_service import (
     BILLS,
+    CADETE,
+    MAX_EXTRA,
+    cadete_pay,
+    delivery_trips,
+    new_expenses,
     GREEN_ABS,
     GREEN_PCT,
     YELLOW_PCT,
@@ -58,15 +63,38 @@ CIERRE_HTML = """
     <div><label>Quién cierra</label><select name="closer">{% for u in users %}<option {% if u == f.closer %}selected{% endif %}>{{ u }}</option>{% endfor %}</select>
       <div class="muted">Por defecto, quien más vendió en el turno.</div></div>
     <div><label>Caja inicial</label><div class="big">{{ money(s.opening_cash) }}</div><div class="muted">Abrió: {{ s.responsible }}</div></div>
-    <div><label>Egresos del turno</label><div class="big">{{ money(egresos) }}</div>
-      <div class="muted">{{ expenses|length }} cargado(s). <a href="{{ url_for('shift', id=s.id, d=s.day.isoformat()) }}">Agregar en Caja</a></div></div>
+    <div><label>Egresos del turno</label><div class="big" id="eg-total">{{ money(egresos) }}</div>
+      <div class="muted">Se cargan abajo, en este mismo cierre.</div></div>
   </div></div>
+
+  <div class="card"><h3>💸 Egresos (pagados con efectivo de la caja)</h3>
+    {% if expenses %}<div class="muted" style="margin-bottom:6px;">Ya cargados en el turno:
+      {% for e in expenses %}<b>{{ e.category }}</b>{% if e.note %} ({{ e.note }}){% endif %} {{ money(e.amount) }}{% if not loop.last %} · {% endif %}{% endfor %}</div>{% endif %}
+    <div style="border:1px solid #e5e5e5;border-radius:12px;padding:10px;margin-bottom:10px;">
+      <label style="display:flex;gap:8px;align-items:center;font-size:15px;"><input type="checkbox" name="cad_on" value="1" id="cad_on" style="width:auto;" {% if cad_on %}checked{% endif %}> 🛵 Pago al cadete</label>
+      {% if has_cadete %}<div class="muted">Ojo: ya hay un pago a cadete cargado en el turno.</div>{% endif %}
+      <div id="cad_box">
+      <table class="bills" style="margin-top:6px;"><tr><th></th><th>Tarifa</th><th>Viajes</th><th></th></tr>
+        {% for i in range(4) %}<tr><td>{{ tier_names[i] }}</td><td>$ <input name="cad_r{{ i }}" value="{{ f.get('cad_r' ~ i, rates[i]) }}" inputmode="numeric" class="cr"></td>
+          <td><input name="cad_q{{ i }}" value="{{ f.get('cad_q' ~ i, trips[i]) }}" inputmode="numeric" class="cq"></td><td class="r" id="ct{{ i }}"></td></tr>{% endfor %}
+        <tr><td>Horas</td><td>$ <input name="cad_r4" value="{{ f.get('cad_r4', rates[4]) }}" inputmode="numeric" id="cad_r4"> /h</td>
+          <td><input type="time" name="cad_in" id="cad_in" value="{{ f.get('cad_in', hour_in) }}" style="width:110px;"> a <input type="time" name="cad_out" id="cad_out" value="{{ f.get('cad_out', hour_out) }}" style="width:110px;"></td><td class="r" id="ct4"></td></tr>
+        <tr><td>Consumo del cadete (se descuenta)</td><td>$ <input name="cad_cons" id="cad_cons" value="{{ f.get('cad_cons', '') }}" inputmode="numeric"></td>
+          <td colspan="2"><input name="cad_cons_note" maxlength="60" placeholder="ej. gaseosa" value="{{ f.get('cad_cons_note', '') }}"></td></tr>
+        <tr><td colspan="3"><b>Total a pagar al cadete</b></td><td class="r big" id="cad_total">$ 0</td></tr></table>
+      <div class="muted">Los viajes vienen de las ventas con delivery y los pedidos con envío del turno. Se pueden cambiar.</div></div>
+    </div>
+    <label>Otros egresos</label>
+    <div id="eg_rows">{% for r in extra %}<div class="g2 egr" style="margin-bottom:6px;grid-template-columns:2fr 1fr 2fr;">
+      <select name="eg_cat_{{ loop.index0 }}">{% for c in categories %}{% if c != cadete %}<option {% if c == r.cat %}selected{% endif %}>{{ c }}</option>{% endif %}{% endfor %}</select>
+      <input name="eg_amt_{{ loop.index0 }}" inputmode="numeric" placeholder="$" value="{{ r.amt }}" class="ea">
+      <input name="eg_note_{{ loop.index0 }}" maxlength="120" placeholder="nota (obligatoria si es Otros)" value="{{ r.note }}"></div>{% endfor %}</div>
+    <button type="button" class="btn2" id="eg_add">+ Otro egreso</button>
+  </div>
 
   <div class="card"><h3>💵 Efectivo</h3><div class="g2">
     <div><label>Efectivo total que hay en la caja ($)</label><input name="cash_total" id="cash_total" inputmode="numeric" required value="{{ f.get('cash_total', '') }}">
       <div class="muted">Todo lo que hay, antes de retirar. Los egresos ya pagados no van: ya salieron de la caja.</div></div>
-    {% if expenses %}<div><label>Egresos pagados en efectivo</label>
-      {% for e in expenses %}<div class="muted">{{ e.category }}{% if e.note %} ({{ e.note }}){% endif %}: <b>{{ money(e.amount) }}</b></div>{% endfor %}</div>{% endif %}
   </div></div>
 
   <div class="card"><h3>📱 Lo que dicen las apps del turno</h3><div class="g2">
@@ -85,7 +113,19 @@ CIERRE_HTML = """
 <script>
 const money=v=>'$ '+Math.round(v||0).toLocaleString('es-AR'); const n=s=>parseInt(String(s||'').replace(/\\D/g,''),10)||0;
 const KEY='cierre_{{ s.id }}{{ '_prueba' if prueba else '' }}';
-function calc(){ const t=n(document.getElementById('cash_total').value);
+const EG0={{ egresos }}, MAXX={{ max_extra }};
+function cad(){ const on=document.getElementById('cad_on').checked; document.getElementById('cad_box').style.opacity=on?1:.45;
+  const rs=[...document.querySelectorAll('.cr')], qs=[...document.querySelectorAll('.cq')]; let t=0;
+  rs.forEach((r,i)=>{ const v=n(r.value)*n(qs[i].value); t+=v; document.getElementById('ct'+i).textContent=v?money(v):''; });
+  const [h1,m1]=(document.getElementById('cad_in').value||'0:0').split(':').map(Number), [h2,m2]=(document.getElementById('cad_out').value||'0:0').split(':').map(Number);
+  const hrs=Math.max(0,Math.round(((h2*60+m2)-(h1*60+m1))/60*100)/100), vh=Math.round(n(document.getElementById('cad_r4').value)*hrs); t+=vh;
+  document.getElementById('ct4').textContent=hrs?`${hrs.toFixed(2).replace('.',',')} h = ${money(vh)}`:'';
+  t=Math.max(0,t-n(document.getElementById('cad_cons').value)); document.getElementById('cad_total').textContent=money(t); return on?t:0; }
+function egs(){ let t=EG0+cad(); document.querySelectorAll('.ea').forEach(i=>t+=n(i.value)); document.getElementById('eg-total').textContent=money(t); }
+document.getElementById('eg_add').onclick=()=>{ const k=document.querySelectorAll('.egr').length; if(k>=MAXX) return;
+  const d=document.querySelector('.egr').cloneNode(true); d.querySelectorAll('[name]').forEach(x=>{ x.name=x.name.replace(/_\d+$/,'_'+k); if(x.tagName==='INPUT') x.value=''; });
+  document.getElementById('eg_rows').appendChild(d); };
+function calc(){ egs(); const t=n(document.getElementById('cash_total').value);
   document.getElementById('retiro').textContent=money(Math.max(0, t-n(document.getElementById('cash_final').value)));
   const d={}; document.querySelectorAll('#cf input,#cf select').forEach(i=>{ if(i.name&&i.name!=='action') d[i.name]=i.value; }); localStorage.setItem(KEY, JSON.stringify(d)); }
 try{ const d=JSON.parse(localStorage.getItem(KEY)||'null'); if(d && {{ 'false' if f else 'true' }}) Object.entries(d).forEach(([k,v])=>{ const i=document.querySelector(`#cf [name="${k}"]`); if(i) i.value=v; }); }catch(e){}
@@ -104,6 +144,7 @@ document.getElementById('cf').addEventListener('input', calc); calc();
     <td class="why">{% if r.level != 'ok' %}<input name="why_{{ r.key }}" placeholder="{{ 'Motivo (obligatorio)' if r.level == 'bad' else 'Motivo (opcional)' }}" {% if r.level == 'bad' %}required{% endif %} value="{{ reasons.get(r.key, '') }}">{% endif %}</td></tr>{% endfor %}
   <tr><th>Total</th><th class="r">{{ money(tot.sold) }}</th><th class="r">{{ money(tot.expected) }}</th><th class="r">{{ money(tot.real) }}</th>
     <th class="r">{{ ('+' if tot.diff > 0 else '') ~ money(tot.diff) }}</th><th></th></tr></table>
+  {% if new_eg %}<div class="muted" style="margin:6px 0;">Egresos de este cierre: {% for e in new_eg %}<b>{{ e.category }}</b>{% if e.note %} ({{ e.note }}){% endif %} {{ money(e.amount) }}{% if not loop.last %} · {% endif %}{% endfor %}</div>{% endif %}
   <div class="legend">Efectivo: debería haber = caja inicial {{ money(s.opening_cash) }} + ventas en efectivo − egresos {{ money(egresos) }}.
     Colores por % de lo vendido en ese medio: <span style="color:#166534">● hasta {{ green_pct|int }} % o menos de {{ money(green_abs) }}</span> ·
     <span style="color:#92400e">● {{ green_pct|int }} a {{ yellow_pct|int }} %</span> · <span style="color:#b42318">● más de {{ yellow_pct|int }} %</span>.
@@ -142,7 +183,8 @@ NO_SHIFT_HTML = """
 
 
 def register_cierre_routes(app, *, login_required, current_user, Shift, ShiftClose, CashExpense, TURN_NAMES,
-                           BASE_CSS, backup_caja_local_y_drive, calc_ending_calc, caja_sync_day_callback=None):
+                           BASE_CSS, backup_caja_local_y_drive, calc_ending_calc, caja_sync_day_callback=None,
+                           CATEGORIES=(), build_delivery_payload=None, DELIVERY_SHIFT_PRESETS=None):
     from services.attendance_quick_service import local_now, local_today
 
     def money(v):
@@ -206,10 +248,33 @@ def register_cierre_routes(app, *, login_required, current_user, Shift, ShiftClo
         default_closer = sales["top_seller"] or (me.username if me else "")
         action = request.form.get("action") or ""
         form = request.form
+        payload = build_delivery_payload(s) if build_delivery_payload else {"rates": [1500, 2000, 2500, 3000, 2500]}
+        preset = (DELIVERY_SHIFT_PRESETS or {}).get(s.turn, {"hour_in": "", "hour_out": ""})
+        has_cadete = any(e.category == CADETE for e in expenses)
+        egresos_base = egresos
+
+        def count_page(f, err=None):
+            trips = delivery_trips(s.day, s.turn)
+            extra = [{"cat": f.get(f"eg_cat_{i}", ""), "amt": f.get(f"eg_amt_{i}", ""), "note": f.get(f"eg_note_{i}", "")}
+                     for i in range(MAX_EXTRA) if f.get(f"eg_amt_{i}")] or [{"cat": "", "amt": "", "note": ""}]
+            cad_on = (f.get("cad_on") == "1") if "cash_total" in f else (not has_cadete and sum(trips) > 0)
+            return render_template_string(
+                CIERRE_HTML, mode="count", users=_users(default_closer), f=f, cad_on=cad_on, has_cadete=has_cadete,
+                trips=trips, rates=payload["rates"], hour_in=preset["hour_in"], hour_out=preset["hour_out"],
+                tier_names=["Hasta 5 min", "6 a 10 min", "11 a 15 min", "16 min o más"], extra=extra,
+                categories=CATEGORIES, cadete=CADETE, max_extra=MAX_EXTRA, **dict(ctx, err=err, egresos=egresos_base))
+
         if request.method == "GET" or action == "back":
             f = dict(form) if action == "back" else {}
             f.setdefault("closer", default_closer)
-            return render_template_string(CIERRE_HTML, mode="count", users=_users(default_closer), f=f, **ctx)
+            return count_page(f)
+        try:
+            new_eg = new_expenses(form, CATEGORIES)
+        except ValueError as ex:
+            return count_page(dict(form), str(ex))
+        egresos = egresos + sum(e["amount"] for e in new_eg)
+        ctx["egresos"] = egresos
+        ctx["new_eg"] = new_eg
 
         counted, bills = counted_cash(form)
         cash_final = _int(form.get("cash_final"))
@@ -218,8 +283,7 @@ def register_cierre_routes(app, *, login_required, current_user, Shift, ShiftClo
         rows = compare(int(s.opening_cash or 0), egresos, sales, real)
         reasons = {r["key"]: (form.get(f"why_{r['key']}") or "").strip()[:120] for r in rows if r["level"] != "ok"}
         if cash_final > counted:
-            return render_template_string(CIERRE_HTML, mode="count", users=_users(default_closer), f=dict(form),
-                                          **dict(ctx, err="Lo que queda en la caja no puede ser más que lo contado."))
+            return count_page(dict(form), "Lo que queda en la caja no puede ser más que lo contado.")
         missing = action == "close" and any(r["level"] == "bad" and not reasons.get(r["key"]) for r in rows)
         err = "Escribí el motivo de las diferencias en rojo." if missing else None
         carry = {k: v for k, v in form.items() if k != "action" and not k.startswith("why_")}
@@ -246,6 +310,16 @@ def register_cierre_routes(app, *, login_required, current_user, Shift, ShiftClo
                                   ending_cash=cash_final, difference=int(cash_row["diff"]), note=note[:200],
                                   close_ok=0 if bad else 1, edit_count=0))
         ShiftAuditStore.save(s.id, closer, counted, bills, rows, reasons, form.get("apps_orders") or "")
+        for e in new_eg:   # los egresos cargados en el cierre pasan al turno, como si se cargaran en Caja
+            db.session.add(CashExpense(shift_id=s.id, category=e["category"], amount=e["amount"], note=e["note"] or None))
+        cad = cadete_pay(form)
+        if cad["on"]:
+            import json as _json
+
+            s.delivery_data_json = _json.dumps({"rates": cad["rates"], "qtys": cad["qtys"] + [cad["hours"]],
+                                                "consume_amount": cad["cons"], "consume_note": cad["cons_note"],
+                                                "hour_shift": s.turn, "hour_in": cad["hour_in"], "hour_out": cad["hour_out"]})
+            s.hour_shift, s.hour_in, s.hour_out = s.turn, cad["hour_in"] or None, cad["hour_out"] or None
         s.status = "CLOSED"
         s.closed_at = datetime.utcnow()
         db.session.commit()

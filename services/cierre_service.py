@@ -66,6 +66,91 @@ def compare(opening: int, egresos: int, sales: dict, real: dict) -> list[dict]:
     return rows
 
 
+CADETE = "Delivery / Cadete (efectivo)"
+MAX_EXTRA = 10
+
+
+def delivery_trips(day: date, turn: str) -> list[int]:
+    """Viajes del turno por tarifa (hasta 5, 6-10, 11-15, 16+ min), según Ventas y los pedidos con envío."""
+    from models.pos import PosProduct, PosSale, PosSaleItem
+
+    codes = {1101: 0, 1102: 1, 1103: 2, 1104: 3}
+    by_name = {p.name: codes[p.code] for p in PosProduct.query.filter(PosProduct.code.in_(list(codes))).all()}
+    trips = [0, 0, 0, 0]
+    rows = (db.session.query(PosSaleItem, PosSale).join(PosSale, PosSale.id == PosSaleItem.sale_id)
+            .filter(PosSale.day == day, PosSale.status == "OK", PosSaleItem.name.like("Delivery%")).all())
+    for it, s in rows:
+        if _in_turn(s.created_at, turn) and it.name in by_name:
+            trips[by_name[it.name]] += int(it.qty or 1)
+    try:
+        from models.orders import PosOrder, PosOrderItem
+        from services.orders_service import ensure_tables as ensure_orders
+
+        ensure_orders()
+        for o in PosOrder.query.filter(PosOrder.shipping == "ENVIO", PosOrder.status != "CANCELADO").all():
+            # hora local: mañana si sale antes de las 14
+            if o.deliver_at.date() != day or ((o.deliver_at.hour < 14) != (turn == "MORNING")):
+                continue
+            d = PosOrderItem.query.filter(PosOrderItem.order_id == o.id, PosOrderItem.name.like("Delivery%")).first()
+            if d is not None and d.name in by_name:
+                trips[by_name[d.name]] += 1
+    except Exception:  # noqa: BLE001 - los pedidos son un extra
+        db.session.rollback()
+    return trips
+
+
+def _money(txt) -> int:
+    raw = str(txt or "").replace(".", "").replace("$", "").strip()
+    return int(raw) if raw.isdigit() else 0
+
+
+def _hours(t_in: str, t_out: str) -> float:
+    try:
+        h1, m1 = map(int, (t_in or "").split(":"))
+        h2, m2 = map(int, (t_out or "").split(":"))
+    except ValueError:
+        return 0.0
+    mins = (h2 * 60 + m2) - (h1 * 60 + m1)
+    return round(mins / 60, 2) if mins > 0 else 0.0
+
+
+def cadete_pay(form) -> dict:
+    rates = [_money(form.get(f"cad_r{i}")) for i in range(5)]
+    qtys = [_money(form.get(f"cad_q{i}")) for i in range(4)]
+    hours = _hours(form.get("cad_in"), form.get("cad_out"))
+    trips = sum(r * q for r, q in zip(rates[:4], qtys))
+    by_hour = round(rates[4] * hours)
+    cons = _money(form.get("cad_cons"))
+    total = max(0, trips + by_hour - cons)
+    note = f"{sum(qtys)} viaje(s) + {hours:g} h".replace(".", ",")
+    if cons:
+        note += f" - consumo $ {cons:,}".replace(",", ".") + (f" ({form.get('cad_cons_note')[:40]})" if form.get("cad_cons_note") else "")
+    return {"on": form.get("cad_on") == "1", "rates": rates, "qtys": qtys, "hours": hours, "trips": trips,
+            "by_hour": by_hour, "cons": cons, "total": total, "note": note[:200],
+            "hour_in": form.get("cad_in") or "", "hour_out": form.get("cad_out") or "",
+            "cons_note": (form.get("cad_cons_note") or "")[:200]}
+
+
+def new_expenses(form, categories) -> list[dict]:
+    """Egresos cargados en el cierre: el pago al cadete y los demás."""
+    out = []
+    cad = cadete_pay(form)
+    if cad["on"] and cad["total"] > 0:
+        out.append({"category": CADETE, "amount": cad["total"], "note": cad["note"]})
+    for i in range(MAX_EXTRA):
+        amt = _money(form.get(f"eg_amt_{i}"))
+        if not amt:
+            continue
+        cat = form.get(f"eg_cat_{i}") or ""
+        note = (form.get(f"eg_note_{i}") or "").strip()[:200]
+        if cat not in categories:
+            raise ValueError("Elegí la categoría de cada egreso.")
+        if cat.startswith("Otros") and not note:
+            raise ValueError("Los egresos 'Otros' necesitan una nota.")
+        out.append({"category": cat, "amount": amt, "note": note})
+    return out
+
+
 def counted_cash(form) -> tuple[int, dict]:
     raw = str(form.get("cash_total") or "").replace(".", "").replace("$", "").strip()
     if raw.isdigit():  # efectivo total, cargado de una vez
