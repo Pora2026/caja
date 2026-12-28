@@ -41,6 +41,21 @@ class CashExpense(db.Model):
     created_at = db.Column(db.DateTime, default=datetime.utcnow)
 
 
+class ShiftAudit(db.Model):
+    """Detalle del cierre hecho desde Ventas: quién cerró, billetes contados y la comparación por medio."""
+    __tablename__ = "shift_audit"
+
+    id = db.Column(db.Integer, primary_key=True)
+    shift_id = db.Column(db.Integer, db.ForeignKey("shift.id"), unique=True, nullable=False)
+    closer = db.Column(db.String(50))
+    counted_cash = db.Column(db.Integer, default=0)
+    bills_json = db.Column(db.Text)
+    rows_json = db.Column(db.Text)      # esperado, real, diferencia y color de cada medio
+    reasons_json = db.Column(db.Text)   # motivo de cada diferencia
+    apps_orders = db.Column(db.String(60))  # pedidos de PedidosYa / Rappi según las apps
+    created_at = db.Column(db.DateTime, default=datetime.utcnow)
+
+
 class ShiftClose(db.Model):
     id = db.Column(db.Integer, primary_key=True)
     shift_id = db.Column(db.Integer, db.ForeignKey("shift.id"), unique=True)

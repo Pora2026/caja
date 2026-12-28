@@ -667,6 +667,9 @@ def register_caja_routes(
         </div>
       </div>
     {% else %}
+      <div class="box" style="margin-top:10px;border-color:#5a2ca0;background:#f3efff;">
+        <a class="btn" href="{{ url_for('shift_cierre', id=s.id) }}" style="background:#5a2ca0;color:#fff;border-color:#5a2ca0;">🔒 Cierre de caja (contra Ventas)</a>
+        <span class="muted">Contás la plata, cargás las apps y el programa compara con lo vendido.</span></div>
       <form method="post" action="{{ url_for('close_shift', id=s.id, d=d) }}" style="margin-top:14px;" id="saveForm">
         <input type="hidden" name="sales_cash" id="h_sales_cash">
         <input type="hidden" name="cash_final" id="h_cash_final">
@@ -1555,7 +1558,12 @@ def register_caja_routes(
                 pass
         return redirect(url_for("caja_index", d=d))
 
+    from routes.cierre_routes import register_cierre_routes
 
+    register_cierre_routes(app, login_required=login_required, current_user=current_user, Shift=Shift,
+                           ShiftClose=ShiftClose, CashExpense=CashExpense, TURN_NAMES=TURN_NAMES, BASE_CSS=BASE_CSS,
+                           backup_caja_local_y_drive=backup_caja_local_y_drive, calc_ending_calc=calc_ending_calc,
+                           caja_sync_day_callback=caja_sync_day_callback)
 
 
     @app.route("/caja/shift/<int:id>/edit_all", methods=["GET","POST"])

@@ -152,6 +152,9 @@ def backup_caja_local_y_drive(*, force=False):
     """
     if not force:
         return None
+    # Pruebas (TESTING o base 'smoke'): nunca escribir ni subir a Drive, para no pisar el respaldo real.
+    if app.config.get("TESTING") or "smoke" in (os.environ.get("DATABASE_URL") or ""):
+        return None
 
     return perform_backup(
         payload=backup_caja_payload(),
