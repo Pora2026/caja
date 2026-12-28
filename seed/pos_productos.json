@@ -839,69 +839,69 @@
  },
  {
   "code": 1004,
-  "name": "Bud?n est?ndar x 300 g (Navidad)",
+  "name": "Budín estándar x 300 g (Navidad)",
   "category": "Navidad",
   "unit": "UNIT",
   "cost": null,
   "price": 5400,
   "price_apps": null,
   "quick": false,
-  "description": "Chocolate con chips, lim?n o vainilla con dulce de leche"
+  "description": "Chocolate con chips, limón o vainilla con dulce de leche"
  },
  {
   "code": 1005,
-  "name": "Bud?n grande x 1,5 kg",
+  "name": "Budín grande x 1,5 kg",
   "category": "Navidad",
   "unit": "UNIT",
   "cost": null,
   "price": 18000,
   "price_apps": null,
   "quick": false,
-  "description": "Chocolate con chips, lim?n o vainilla con dulce de leche"
+  "description": "Chocolate con chips, limón o vainilla con dulce de leche"
  },
  {
   "code": 1006,
-  "name": "Chip?n jam?n y queso 1/2 kg",
+  "name": "Chipán jamón y queso 1/2 kg",
   "category": "Navidad",
   "unit": "UNIT",
   "cost": null,
   "price": 12000,
   "price_apps": null,
   "quick": false,
-  "description": "Pan dulce salado relleno, hecho con masa de chip?"
+  "description": "Pan dulce salado relleno, hecho con masa de chipá"
  },
  {
   "code": 1007,
-  "name": "Chip?n jam?n y queso 1 kg",
+  "name": "Chipán jamón y queso 1 kg",
   "category": "Navidad",
   "unit": "UNIT",
   "cost": null,
   "price": 20000,
   "price_apps": null,
   "quick": false,
-  "description": "Pan dulce salado relleno, hecho con masa de chip?"
+  "description": "Pan dulce salado relleno, hecho con masa de chipá"
  },
  {
   "code": 1008,
-  "name": "Chip?n 4 quesos 1/2 kg",
+  "name": "Chipán 4 quesos 1/2 kg",
   "category": "Navidad",
   "unit": "UNIT",
   "cost": null,
   "price": 12000,
   "price_apps": null,
   "quick": false,
-  "description": "Pan dulce salado relleno, hecho con masa de chip?"
+  "description": "Pan dulce salado relleno, hecho con masa de chipá"
  },
  {
   "code": 1009,
-  "name": "Chip?n 4 quesos 1 kg",
+  "name": "Chipán 4 quesos 1 kg",
   "category": "Navidad",
   "unit": "UNIT",
   "cost": null,
   "price": 20000,
   "price_apps": null,
   "quick": false,
-  "description": "Pan dulce salado relleno, hecho con masa de chip?"
+  "description": "Pan dulce salado relleno, hecho con masa de chipá"
  },
  {
   "code": 1010,
@@ -915,7 +915,7 @@
  },
  {
   "code": 1011,
-  "name": "Figacitas cl?sicas x unidad",
+  "name": "Figacitas clásicas x unidad",
   "category": "Navidad",
   "unit": "UNIT",
   "cost": null,
@@ -925,7 +925,7 @@
  },
  {
   "code": 1012,
-  "name": "Figacitas cl?sicas x docena",
+  "name": "Figacitas clásicas x docena",
   "category": "Navidad",
   "unit": "UNIT",
   "cost": null,
@@ -935,7 +935,7 @@
  },
  {
   "code": 1013,
-  "name": "Figacitas de masa de chip? x unidad",
+  "name": "Figacitas de masa de chipá x unidad",
   "category": "Navidad",
   "unit": "UNIT",
   "cost": null,
@@ -945,7 +945,7 @@
  },
  {
   "code": 1014,
-  "name": "Figacitas de masa de chip? x 1/2 docena",
+  "name": "Figacitas de masa de chipá x 1/2 docena",
   "category": "Navidad",
   "unit": "UNIT",
   "cost": null,
@@ -955,7 +955,7 @@
  },
  {
   "code": 1051,
-  "name": "Promo A?o Nuevo: 25 pancitos tipo figazzas",
+  "name": "Promo Año Nuevo: 25 pancitos tipo figazzas",
   "category": "Navidad",
   "unit": "UNIT",
   "cost": null,
@@ -966,24 +966,24 @@
  },
  {
   "code": 1052,
-  "name": "Promo A?o Nuevo: 2 budines a elecci?n",
+  "name": "Promo Año Nuevo: 2 budines a elección",
   "category": "Navidad",
   "unit": "UNIT",
   "cost": null,
   "price": 9000,
   "price_apps": null,
   "quick": false,
-  "description": "Chocolate con chips, lim?n o vainilla con dulce de leche"
+  "description": "Chocolate con chips, limón o vainilla con dulce de leche"
  },
  {
   "code": 1053,
-  "name": "Promo A?o Nuevo: 1 kg chip? cl?sico + 1/2 kg surtido",
+  "name": "Promo Año Nuevo: 1 kg chipá clásico + 1/2 kg surtido",
   "category": "Navidad",
   "unit": "UNIT",
   "cost": null,
   "price": 27000,
   "price_apps": null,
   "quick": false,
-  "description": "1 kg de chip? cl?sico + 1/2 kg de surtidos"
+  "description": "1 kg de chipá clásico + 1/2 kg de surtidos"
  }
 ]

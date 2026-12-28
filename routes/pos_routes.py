@@ -1161,8 +1161,10 @@ def register_pos_routes(app, *, login_required, current_user, BASE_CSS):
                     db.session.commit()
                     msg = "Categorías guardadas."
                 elif action == "seed":
-                    new, _upd = load_seed()
+                    new, upd = load_seed()
                     msg = f"Listo: {new} producto(s) agregados."
+                    if upd:
+                        msg += f" {upd} nombre(s) corregidos."
                 elif action == "save":
                     for p in PosProduct.query.all():
                         if f"price_{p.id}" not in request.form:
