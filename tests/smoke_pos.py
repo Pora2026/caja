@@ -27,7 +27,7 @@ with c.session_transaction() as s:
 
 assert "Todavía no hay productos" in c.get("/ventas").get_data(as_text=True)
 t = c.post("/ventas/productos", data={"action": "seed"}).get_data(as_text=True)
-assert "79 producto(s) agregados" in t, t[:300]
+assert "96 producto(s) agregados" in t, t[:300]
 with app.app_context():
     clasico = PosProduct.query.filter_by(code=301).first()
     coca = PosProduct.query.filter_by(code=212).first()
@@ -77,7 +77,7 @@ cats = _json.loads(_re.search(r"const CATS = (\[.*?\]);\n", page).group(1))
 names = [x["name"] for x in cats]
 print("categorias:", names)
 assert names[:9] == ["Chipá", "Congelados", "Artículos Porá", "Cookies", "Combos", "Cafetería", "Sánguches", "Bebidas", "Navidad"]
-assert len(cats[0]["kg"]) == 3 and cats[8]["groups"] == []
+assert len(cats[0]["kg"]) == 3 and sum(len(g["ids"]) for g in cats[8]["groups"]) == 17
 assert [g["name"] for g in cats[7]["groups"]] == ["Chicas", "500 ml", "Grandes"]
 assert [g["name"] for g in cats[3]["groups"]] == ["Cookies", "Sin TACC"]
 assert "Otros" not in names

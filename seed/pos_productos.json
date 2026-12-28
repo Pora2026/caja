@@ -806,5 +806,184 @@
   "price_apps": 16900,
   "quick": true,
   "description": "2 Infusiones calientes + 200gr. de chipá+ 1 budín de 300gr."
+ },
+ {
+  "code": 1001,
+  "name": "Pan dulce relleno de Nutella x 400 g",
+  "category": "Navidad",
+  "unit": "UNIT",
+  "cost": null,
+  "price": 9000,
+  "price_apps": null,
+  "quick": false
+ },
+ {
+  "code": 1002,
+  "name": "Pan dulce relleno de pistacho x 400 g",
+  "category": "Navidad",
+  "unit": "UNIT",
+  "cost": null,
+  "price": 9000,
+  "price_apps": null,
+  "quick": false
+ },
+ {
+  "code": 1003,
+  "name": "Pan dulce con chips de chocolate x 800 g",
+  "category": "Navidad",
+  "unit": "UNIT",
+  "cost": null,
+  "price": 11000,
+  "price_apps": null,
+  "quick": false
+ },
+ {
+  "code": 1004,
+  "name": "Bud?n est?ndar x 300 g (Navidad)",
+  "category": "Navidad",
+  "unit": "UNIT",
+  "cost": null,
+  "price": 5400,
+  "price_apps": null,
+  "quick": false,
+  "description": "Chocolate con chips, lim?n o vainilla con dulce de leche"
+ },
+ {
+  "code": 1005,
+  "name": "Bud?n grande x 1,5 kg",
+  "category": "Navidad",
+  "unit": "UNIT",
+  "cost": null,
+  "price": 18000,
+  "price_apps": null,
+  "quick": false,
+  "description": "Chocolate con chips, lim?n o vainilla con dulce de leche"
+ },
+ {
+  "code": 1006,
+  "name": "Chip?n jam?n y queso 1/2 kg",
+  "category": "Navidad",
+  "unit": "UNIT",
+  "cost": null,
+  "price": 12000,
+  "price_apps": null,
+  "quick": false,
+  "description": "Pan dulce salado relleno, hecho con masa de chip?"
+ },
+ {
+  "code": 1007,
+  "name": "Chip?n jam?n y queso 1 kg",
+  "category": "Navidad",
+  "unit": "UNIT",
+  "cost": null,
+  "price": 20000,
+  "price_apps": null,
+  "quick": false,
+  "description": "Pan dulce salado relleno, hecho con masa de chip?"
+ },
+ {
+  "code": 1008,
+  "name": "Chip?n 4 quesos 1/2 kg",
+  "category": "Navidad",
+  "unit": "UNIT",
+  "cost": null,
+  "price": 12000,
+  "price_apps": null,
+  "quick": false,
+  "description": "Pan dulce salado relleno, hecho con masa de chip?"
+ },
+ {
+  "code": 1009,
+  "name": "Chip?n 4 quesos 1 kg",
+  "category": "Navidad",
+  "unit": "UNIT",
+  "cost": null,
+  "price": 20000,
+  "price_apps": null,
+  "quick": false,
+  "description": "Pan dulce salado relleno, hecho con masa de chip?"
+ },
+ {
+  "code": 1010,
+  "name": "Pionono x unidad",
+  "category": "Navidad",
+  "unit": "UNIT",
+  "cost": null,
+  "price": 3500,
+  "price_apps": null,
+  "quick": false
+ },
+ {
+  "code": 1011,
+  "name": "Figacitas cl?sicas x unidad",
+  "category": "Navidad",
+  "unit": "UNIT",
+  "cost": null,
+  "price": 500,
+  "price_apps": null,
+  "quick": false
+ },
+ {
+  "code": 1012,
+  "name": "Figacitas cl?sicas x docena",
+  "category": "Navidad",
+  "unit": "UNIT",
+  "cost": null,
+  "price": 5000,
+  "price_apps": null,
+  "quick": false
+ },
+ {
+  "code": 1013,
+  "name": "Figacitas de masa de chip? x unidad",
+  "category": "Navidad",
+  "unit": "UNIT",
+  "cost": null,
+  "price": 1800,
+  "price_apps": null,
+  "quick": false
+ },
+ {
+  "code": 1014,
+  "name": "Figacitas de masa de chip? x 1/2 docena",
+  "category": "Navidad",
+  "unit": "UNIT",
+  "cost": null,
+  "price": 9000,
+  "price_apps": null,
+  "quick": false
+ },
+ {
+  "code": 1051,
+  "name": "Promo A?o Nuevo: 25 pancitos tipo figazzas",
+  "category": "Navidad",
+  "unit": "UNIT",
+  "cost": null,
+  "price": 9000,
+  "price_apps": null,
+  "quick": false,
+  "description": "25 pancitos tipo figazzas"
+ },
+ {
+  "code": 1052,
+  "name": "Promo A?o Nuevo: 2 budines a elecci?n",
+  "category": "Navidad",
+  "unit": "UNIT",
+  "cost": null,
+  "price": 9000,
+  "price_apps": null,
+  "quick": false,
+  "description": "Chocolate con chips, lim?n o vainilla con dulce de leche"
+ },
+ {
+  "code": 1053,
+  "name": "Promo A?o Nuevo: 1 kg chip? cl?sico + 1/2 kg surtido",
+  "category": "Navidad",
+  "unit": "UNIT",
+  "cost": null,
+  "price": 27000,
+  "price_apps": null,
+  "quick": false,
+  "description": "1 kg de chip? cl?sico + 1/2 kg de surtidos"
  }
 ]
