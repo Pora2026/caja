@@ -443,6 +443,7 @@ def sales_report(day: date) -> dict:
         "products": sorted(prods.items(), key=lambda kv: -kv[1]["total"]),
         "cost": cost_total, "cost_missing": cost_missing, "manual_weights": manual,
         "gift_g": gift_g, "gift_value": gift_value, "by_amount": by_amount,
+        "sales": ok,
         "voided": [s for s in sales if s.status != "OK"],
         "caja": caja, "has_caja": bool(shifts),
     }

@@ -151,6 +151,14 @@ assert not c.post("/ventas/api/precio", json={"id": ids[1], "price": "", "price_
 rep = c.get("/ventas/resumen").get_data(as_text=True)
 assert "Resumen de ventas" in rep and "Ventas contra cierre de caja" in rep and "Chipá clásico" in rep, rep[:400]
 assert "Anuladas" in rep and "Por vendedor" in rep
+# Anular desde el resumen: vuelve al resumen y la venta deja de sumar
+assert "Ventas del día" in rep and "🗑 Anular" in rep
+_m = _re.search(r'name="id" value="(\d+)"><input type="hidden" name="reason"><input type="hidden" name="back" value="([\d-]+)"', rep)
+_sid, _day = _m.group(1), _m.group(2)
+_before = c.get("/ventas/api/resumen").get_json()["total"]
+_r = c.post("/ventas/anular", data={"id": _sid, "reason": "prueba", "back": _day})
+assert _r.status_code == 302 and "/ventas/resumen" in _r.headers["Location"], _r.headers.get("Location")
+assert c.get("/ventas/api/resumen").get_json()["total"] < _before
 
 # Abierto a todos por defecto; el admin lo puede cerrar
 e = app.test_client()
