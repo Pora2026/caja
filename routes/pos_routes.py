@@ -230,12 +230,12 @@ POS_HTML = r"""
   <hr>
   <b>Hoy</b> <span class="muted" id="sum-count"></span> · <a href="{{ url_for('pos_report') }}">ver resumen</a>
   <table class="sum" id="sum"></table>
-  <details style="margin-top:8px;"><summary>Últimas ventas</summary>
+  <details style="margin-top:8px;"{% if manager %} open{% endif %}><summary>Últimas ventas{% if manager %} (Anular){% endif %}</summary>
     <table class="cart" style="font-size:12px;">
       {% for s in last_sales %}
       <tr><td>{{ s.time }}</td><td>{{ s.seller }}</td><td>{{ s.channel }} · {{ s.payment }}</td><td class="r">{{ s.total }}</td>
         <td>{% if s.status == 'ANULADA' %}<span style="color:#b42318;">anulada</span>{% elif manager %}
-          <form method="post" action="{{ url_for('pos_void') }}" style="margin:0;" onsubmit="var r=prompt('Motivo de la anulación');if(!r)return false;this.reason.value=r;">
+          <form method="post" action="{{ url_for('pos_void') }}" style="margin:0;" onsubmit="var r=prompt('Motivo de la anulación', 'prueba');if(!r)return false;this.reason.value=r;">
             <input type="hidden" name="id" value="{{ s.id }}"><input type="hidden" name="reason"><button>Anular</button></form>{% endif %}</td></tr>
       {% endfor %}
     </table>
@@ -666,6 +666,16 @@ REPORT_HTML = """
 {% if r.manual_weights %}<div class="muted">✍ {{ r.manual_weights }} línea(s) con peso tipeado a mano, sin balanza.</div>{% endif %}
 <div class="muted">🎁 Gramos de regalo por el margen: <b>{{ '{:,}'.format(r.gift_g).replace(',', '.') }} g</b> ({{ money(r.gift_value) }} a precio de venta).
   {% if r.by_amount %}· 💲 {{ r.by_amount }} venta(s) de chipá por importe.{% endif %}</div>
+
+{% if manager and r.sales %}<h3>Ventas del día</h3>
+<div class="muted">Para borrar una venta de prueba, tocá Anular. Deja de sumar en todo el resumen.</div>
+<table class="t"><tr><th>Hora</th><th>Vendedor</th><th>Canal</th><th>Pago</th><th class="r">Total</th><th></th></tr>
+  {% for s in r.sales %}<tr><td>{{ hhmm(s.created_at) }}</td><td>{{ s.seller }}</td><td>{{ channels.get(s.channel, s.channel) }}</td>
+    <td>{{ payments.get(s.payment, s.payment) }}</td><td class="r">{{ money(s.total) }}</td>
+    <td><form method="post" action="{{ url_for('pos_void') }}" style="margin:0;" onsubmit="var r=prompt('Motivo de la anulación', 'prueba');if(!r)return false;this.reason.value=r;">
+      <input type="hidden" name="id" value="{{ s.id }}"><input type="hidden" name="reason"><input type="hidden" name="back" value="{{ day }}">
+      <button style="background:#b42318;color:#fff;border:0;border-radius:8px;padding:4px 10px;cursor:pointer;">🗑 Anular</button></form></td></tr>{% endfor %}
+</table>{% endif %}
 
 {% if r.voided %}<h3>Anuladas</h3>
 <table class="t"><tr><th>Hora</th><th>Vendedor</th><th class="r">Total</th><th>Anuló</th><th>Motivo</th></tr>
@@ -1117,6 +1127,9 @@ def register_pos_routes(app, *, login_required, current_user, BASE_CSS):
                 void_sale(sale, me.username, request.form.get("reason") or "")
             except ValueError:
                 db.session.rollback()
+        back = (request.form.get("back") or "")[:10]
+        if back:
+            return redirect(url_for("pos_report", d=back))
         return redirect(url_for("pos_index"))
 
     @app.route("/ventas/productos", methods=["GET", "POST"], endpoint="pos_products")
