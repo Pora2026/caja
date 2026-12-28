@@ -112,6 +112,11 @@ POS_HTML = r"""
   .pay button:disabled{opacity:.45;cursor:default;}
   .pay button.bna{background:#1f5fa8;}
   .pay button.app{background:#c2410c;}
+.pay button.int{background:#0f766e;}
+.chan button.int{border-color:#0f766e;color:#0f766e;}
+.chan button.int.sel{border:2px solid #0f766e;background:#e6f7f4;}
+#consumer-box{display:none;margin-top:6px;padding:6px 8px;border-radius:10px;background:#e6f7f4;color:#134e48;font-size:13px;}
+#consumer-box.on{display:block;}
   .msg{margin-top:8px;font-weight:700;min-height:20px;}
   .msg.err{color:#b42318;} .msg.ok{color:#1d7a46;}
   .results{border:1px solid #ddd;border-radius:10px;background:#fff;max-height:220px;overflow:auto;margin-top:4px;display:none;}
@@ -220,9 +225,11 @@ POS_HTML = r"""
   <div class="row2">
     Atiende <select id="seller">{% for s in sellers %}<option>{{ s }}</option>{% endfor %}</select>
     <div class="chan" id="chan">
-      {% for k, v in channels.items() %}<button type="button" data-ch="{{ k }}">{{ v }}</button>{% endfor %}
+      {% for k, v in channels.items() %}<button type="button" data-ch="{{ k }}" class="{{ 'int' if k.startswith('INT_') else '' }}">{{ {'INT_LOCAL': '🍽 Consumo interno · local', 'INT_LLEVAR': '🛍 Consumo interno · llevar'}.get(k, v) }}</button>{% endfor %}
     </div>
   </div>
+  <div id="consumer-box">De quién es el consumo <select id="consumer"><option value="">Elegí</option>{% for s in sellers %}<option>{{ s }}</option>{% endfor %}</select>
+    <span id="consumer-hint"></span></div>
   <table class="cart" id="cart"></table>
   <div class="total"><span>Total</span><span id="total">$ 0</span></div>
   <div class="pay" id="pay"></div>
@@ -416,7 +423,12 @@ function newTab(){ return {name: 'Venta ' + (tabSeq++), seller: ME, channel: 'LO
 function T(){ return tabs[cur]; }
 function persist(){ localStorage.setItem('pos_tabs', JSON.stringify({tabs, cur, seq: tabSeq})); }
 let weightG = 0, scaleOn = false, presetG = 0;
-function priceOf(p, ch){ ch = ch || T().channel; return ch==='PEDIDOSYA'||ch==='RAPPI' ? p.price_apps : (ch==='MAYORISTA' ? (p.price_wholesale||p.price) : p.price); }
+function priceOf(p, ch){ ch = ch || T().channel;
+  if(p.cat==='Delivery' && ch!=='LOCAL') return null;
+  if(ch==='INT_LOCAL') return p.cost || null;
+  if(ch==='INT_LLEVAR') return p.price ? Math.round(p.price*0.8) : null;
+  return ch==='PEDIDOSYA'||ch==='RAPPI' ? p.price_apps : (ch==='MAYORISTA' ? (p.price_wholesale||p.price) : p.price); }
+const isInt = ch => ch==='INT_LOCAL' || ch==='INT_LLEVAR';
 function say(t, ok){ const m=$('msg'); m.textContent=t; m.className='msg '+(ok?'ok':'err'); if(ok){setTimeout(()=>{if(m.textContent===t)m.textContent='';},2500);} }
 function lineTotal(l, ch){ const p=byId[l.product_id], pr=priceOf(p, ch); if(pr==null) return null;
   if(p.unit==='KG' && l.amount) return l.amount;
@@ -434,6 +446,8 @@ function renderTabs(){
 function render(){
   const t=T(); renderTabs();
   $('seller').value = t.seller; document.querySelectorAll('#chan button').forEach(b=>b.classList.toggle('sel', b.dataset.ch===t.channel));
+  $('consumer-box').classList.toggle('on', isInt(t.channel)); $('consumer').value = t.consumer || '';
+  $('consumer-hint').textContent = t.channel==='INT_LOCAL' ? '· al costo · se descuenta del sueldo' : (t.channel==='INT_LLEVAR' ? '· 20 % menos · se descuenta del sueldo' : '');
   const tb=$('cart'); tb.innerHTML=''; let total=0, missing=false;
   t.cart.forEach((l,i)=>{
     const p=byId[l.product_id], lt=lineTotal(l); if(lt==null) missing=true; else total+=lt;
@@ -445,8 +459,8 @@ function render(){
   });
   $('total').textContent = money(total);
   const pay=$('pay'); pay.innerHTML='';
-  CH_PAY[t.channel].forEach(k=>{ const b=document.createElement('button'); b.textContent=PAYMENTS[k]; b.className=(k==='BNA'?'bna':(k==='PEDIDOSYA'||k==='RAPPI'?'app':'')); b.disabled=!t.cart.length||missing; b.onclick=()=>checkout(k); pay.appendChild(b); });
-  if(missing) say('Hay productos sin precio para este canal.', false);
+  CH_PAY[t.channel].forEach(k=>{ const b=document.createElement('button'); b.textContent=PAYMENTS[k]; b.className=(k==='BNA'?'bna':(k==='PEDIDOSYA'||k==='RAPPI'?'app':(k==='CONSUMO'?'int':''))); b.disabled=!t.cart.length||missing||(isInt(t.channel)&&!t.consumer); b.onclick=()=>checkout(k); pay.appendChild(b); });
+  if(missing) say(isInt(t.channel) ? 'Hay productos sin costo cargado para consumo interno.' : 'Hay productos sin precio para este canal.', false);
   showCat(curCat); persist();
 }
 function add(id, extra){ const p=byId[id]; if(!p) return; const cart=T().cart;
@@ -506,6 +520,7 @@ document.addEventListener('click', e=>{
   const ch=e.target.closest('[data-ch]'); if(ch){ T().channel=ch.dataset.ch; render(); }
 });
 $('seller').onchange=()=>{ T().seller=$('seller').value; render(); };
+$('consumer').onchange=()=>{ T().consumer=$('consumer').value; render(); };
 // Lector de códigos: escribe el número y manda Enter.
 $('scan').addEventListener('keydown', e=>{
   if(e.key!=='Enter') return; e.preventDefault();
@@ -530,7 +545,7 @@ async function checkout(pay){
   const t=T(); document.querySelectorAll('#pay button').forEach(b=>b.disabled=true);
   try{
     const r=await fetch('{{ url_for("pos_api_sale") }}',{method:'POST',headers:{'Content-Type':'application/json'},credentials:'same-origin',
-      body:JSON.stringify({channel:t.channel, payment:pay, seller:t.seller, items:t.cart})});
+      body:JSON.stringify({channel:t.channel, payment:pay, seller:t.seller, consumer:isInt(t.channel)?(t.consumer||''):'', items:t.cart})});
     const j=await r.json();
     if(!j.ok){ say(j.error||'No se pudo guardar.', false); render(); return; }
     const done=t.name; if(tabs.length>1){ tabs.splice(cur,1); cur=Math.max(0,cur-1); } else { tabs[0]=newTab(); }
@@ -540,7 +555,7 @@ async function checkout(pay){
 }
 async function loadSummary(){
   const j=await (await fetch('{{ url_for("pos_api_summary") }}',{credentials:'same-origin'})).json();
-  $('sum-count').textContent = `${j.count} venta(s) · ${money(j.total)}`;
+  $('sum-count').textContent = `${j.count} venta(s) · ${money(j.total)}`+(j.by_payment.CONSUMO?` · consumo interno ${money(j.by_payment.CONSUMO)}`:'');
   $('sum').innerHTML = Object.entries(j.by_payment).filter(([k,v])=>v).map(([k,v])=>`<tr><td>${PAYMENTS[k]}</td><td style="text-align:right">${money(v)}</td></tr>`).join('');
 }
 // ---- Balanza por cable (Web Serial, Chrome o Edge en la PC) ----
@@ -655,6 +670,14 @@ REPORT_HTML = """
       {% for k, v in r.by_seller.items() %}<tr><td>{{ k }}</td><td class="r">{{ v.n }}</td><td class="r">{{ money(v.total) }}</td></tr>{% endfor %}</table>
   </div>
 </div>
+
+{% if r.internal %}<h3>🍽 Consumos internos</h3>
+<div class="muted">No entran a la caja. Se descuentan del sueldo y bajan el stock.</div>
+<table class="t"><tr><th>Hora</th><th>Quién</th><th>Dónde</th><th class="r">Importe</th></tr>
+  {% for c in r.internal %}<tr><td>{{ hhmm(c.sale.created_at) }}</td><td>{{ c.who }}</td>
+    <td>{{ 'En el local (costo)' if c.sale.channel == 'INT_LOCAL' else 'Para llevar (-20 %)' }}</td><td class="r">{{ money(c.sale.total) }}</td></tr>{% endfor %}
+  <tr><th colspan="3">Total</th><th class="r">{{ money(r.internal_total) }}</th></tr>
+</table>{% endif %}
 
 <h3>Productos</h3>
 <table class="t"><tr><th>Producto</th><th class="r">Cantidad</th><th class="r">Vendido</th><th class="r">Costo</th><th class="r">Ganancia</th></tr>
@@ -930,7 +953,7 @@ def _int_or_none(v):
     return int(v) if v.isdigit() else None
 
 
-def register_pos_routes(app, *, login_required, current_user, BASE_CSS):
+def register_pos_routes(app, *, login_required, current_user, BASE_CSS, attendance_service=None):
 
     def _me():
         return current_user() if current_user else None
@@ -993,7 +1016,7 @@ def register_pos_routes(app, *, login_required, current_user, BASE_CSS):
         pimg = image_versions("prod")
         data = [{"id": p.id, "code": p.code, "name": p.name, "unit": p.unit, "price": p.price,
                  "price_apps": p.price_apps, "price_wholesale": p.price_wholesale, "barcode": p.barcode or "",
-                 "img": pimg.get(p.id), "fav": bool(p.quick)}
+                 "img": pimg.get(p.id), "fav": bool(p.quick), "cost": p.cost, "cat": p.category}
                 for p in products]
         cats = _screen_categories(products)
         last = (PosSale.query.filter_by(day=today).order_by(PosSale.id.desc()).limit(15).all())
@@ -1050,8 +1073,12 @@ def register_pos_routes(app, *, login_required, current_user, BASE_CSS):
         seller = (payload.get("seller") or "").strip()
         if seller not in _sellers(me):
             seller = me.username if me else ""
+        consumer = (payload.get("consumer") or "").strip()
+        if consumer and consumer not in _sellers(me):
+            return jsonify({"ok": False, "error": "Esa persona no existe."}), 400
+        group_fn = getattr(attendance_service, "group_for_employee_on_day", None)
         try:
-            sale = create_sale(payload, seller, local_today())
+            sale = create_sale(payload, seller, local_today(), group_fn=group_fn)
             return jsonify({"ok": True, "id": sale.id, "total": sale.total})
         except ValueError as ex:
             db.session.rollback()

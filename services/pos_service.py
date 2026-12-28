@@ -8,12 +8,18 @@ from datetime import date, datetime
 from extensions import db
 from models.pos import PosCategory, PosImage, PosProduct, PosSale, PosSaleItem, StockEntry
 
-CHANNELS = {"LOCAL": "Local", "PEDIDOSYA": "PedidosYa", "RAPPI": "Rappi", "MAYORISTA": "Mayorista"}
+CHANNELS = {"LOCAL": "Local", "PEDIDOSYA": "PedidosYa", "RAPPI": "Rappi", "MAYORISTA": "Mayorista",
+            "INT_LOCAL": "Consumo interno (en el local)", "INT_LLEVAR": "Consumo interno (para llevar)"}
+# Consumo del personal: no entra plata, baja el stock y se descuenta del sueldo.
+INTERNAL_CHANNELS = ("INT_LOCAL", "INT_LLEVAR")
+TAKEAWAY_DISCOUNT = 0.20  # para llevar: 20 % menos que el precio local; en el local: al costo
 PAYMENTS = {"EFECTIVO": "Efectivo", "MP": "Mercado Pago", "BNA": "BNA (acreditación diferida)",
-            "PEDIDOSYA": "PedidosYa", "RAPPI": "Rappi"}
+            "PEDIDOSYA": "PedidosYa", "RAPPI": "Rappi", "CONSUMO": "A cuenta del sueldo"}
 # Medios que se pueden usar en cada canal.
 CHANNEL_PAYMENTS = {"LOCAL": ("EFECTIVO", "MP", "BNA"), "MAYORISTA": ("EFECTIVO", "MP", "BNA"),
-                    "PEDIDOSYA": ("PEDIDOSYA",), "RAPPI": ("RAPPI",)}
+                    "PEDIDOSYA": ("PEDIDOSYA",), "RAPPI": ("RAPPI",),
+                    "INT_LOCAL": ("CONSUMO",), "INT_LLEVAR": ("CONSUMO",)}
+DELIVERY_KEY = "pos_delivery_v1"  # PaySetting: ya se crearon los productos y la categoría Delivery
 STOCK_UNITS = {"KG": "kg", "UNIT": "unidades", "DOCENA": "docenas"}
 PUBLIC_KEY = "pos_public"  # PaySetting: "1" = Ventas y Stock visibles para todos
 SEED_FILE = os.path.join(os.path.dirname(os.path.dirname(__file__)), "seed", "pos_productos.json")
@@ -86,6 +92,7 @@ DEFAULT_CATEGORIES = [
     ("Sánguches", "🥪", "#15803d", "Sánguches"),
     ("Bebidas", "🥤", "#dc2626", "Bebidas chicas,Bebidas 500 ml,Bebidas grandes,Bebidas"),
     ("Navidad", "🎄", "#047857", "Navidad"),
+    ("Delivery", "🛵", "#0e7490", "Delivery"),
 ]
 MAX_PHOTO = 200_000  # largo máximo del data URL
 
@@ -103,11 +110,34 @@ def ensure_categories() -> None:
     """La primera vez crea los botones de categoría y separa las bebidas por tamaño."""
     ensure_tables()
     if PosCategory.query.first() is not None:
+        ensure_delivery()
         return
     for i, (name, emoji, color, members) in enumerate(DEFAULT_CATEGORIES):
         db.session.add(PosCategory(name=name, sort=(i + 1) * 10, emoji=emoji, color=color, members=members))
+    db.session.flush()
     for p in PosProduct.query.filter_by(category="Bebidas").all():
         p.category = _bebida_group(p.name)
+    db.session.commit()
+    ensure_delivery()
+
+
+def ensure_delivery() -> None:
+    """Una sola vez: crea los 4 productos de delivery y su botón de categoría en bases que ya existían."""
+    from models.attendance import PaySetting
+
+    if db.session.get(PaySetting, DELIVERY_KEY) is not None or PosProduct.query.first() is None:
+        return  # base nueva: los trae la lista de productos
+    with open(SEED_FILE, encoding="utf-8") as fh:
+        items = [it for it in json.load(fh) if it["category"] == "Delivery"]
+    for it in items:
+        if PosProduct.query.filter_by(code=it["code"]).first() is None:
+            db.session.add(PosProduct(code=it["code"], name=it["name"], category="Delivery", unit="UNIT",
+                                      cost=None, price=it["price"], price_apps=None, quick=False,
+                                      barcode=internal_barcode(it["code"]), stock_unit="UNIT", in_stock=False))
+    if not any("Delivery" in members_of(c) for c in PosCategory.query.all()):
+        last = db.session.query(db.func.max(PosCategory.sort)).scalar() or 0
+        db.session.add(PosCategory(name="Delivery", sort=last + 10, emoji="🛵", color="#0e7490", members="Delivery"))
+    db.session.add(PaySetting(key=DELIVERY_KEY, value="1"))
     db.session.commit()
 
 
@@ -181,7 +211,7 @@ def load_seed(replace_prices: bool = False) -> tuple[int, int]:
                            price_wholesale=it.get("price_wholesale"), description=it.get("description"),
                            quick=bool(it.get("quick")), barcode=None if it["unit"] == "KG" else internal_barcode(it["code"]),
                            stock_unit="KG" if it["unit"] == "KG" else "UNIT",
-                           in_stock=it["category"] not in ("Bebidas", "Cafetería", "Combos", "Licuados"))
+                           in_stock=it["category"] not in ("Bebidas", "Cafetería", "Combos", "Licuados", "Delivery"))
             db.session.add(p)
             new += 1
         else:
@@ -200,6 +230,12 @@ def load_seed(replace_prices: bool = False) -> tuple[int, int]:
 
 
 def price_for(p: PosProduct, channel: str) -> int | None:
+    if p.category == "Delivery" and channel != "LOCAL":
+        return None  # el delivery es solo para ventas del local
+    if channel == "INT_LOCAL":
+        return p.cost or None
+    if channel == "INT_LLEVAR":
+        return int(round(p.price * (1 - TAKEAWAY_DISCOUNT))) if p.price else None
     if channel in ("PEDIDOSYA", "RAPPI"):
         return p.price_apps
     if channel == "MAYORISTA":
@@ -276,7 +312,7 @@ def qty_txt(qty: float, unit: str) -> str:
     return f"{n} {STOCK_UNITS.get(unit, unit)}"
 
 
-def create_sale(payload: dict, seller: str, today: date) -> PosSale:
+def create_sale(payload: dict, seller: str, today: date, group_fn=None) -> PosSale:
     """Arma la venta con los precios del catálogo (no confía en los del navegador)."""
     ensure_tables()
     channel = (payload.get("channel") or "LOCAL").upper()
@@ -300,6 +336,8 @@ def create_sale(payload: dict, seller: str, today: date) -> PosSale:
             raise ValueError("Hay un producto que ya no existe.")
         unit_price = price_for(p, channel)
         if unit_price is None:
+            if channel == "INT_LOCAL":
+                raise ValueError(f"{p.name} no tiene costo cargado. Cargalo en Productos y precios.")
             raise ValueError(f"{p.name} no tiene precio para {CHANNELS[channel]}.")
         real_g = fixed = None
         if p.unit == "KG":
@@ -333,8 +371,63 @@ def create_sale(payload: dict, seller: str, today: date) -> PosSale:
                                    real_g=real_g, fixed_amount=fixed))
         total += amount
     sale.total = total
+    if channel in INTERNAL_CHANNELS:
+        consumer = (payload.get("consumer") or "").strip()
+        if not consumer:
+            raise ValueError("Elegí de quién es el consumo.")
+        sale.note = (f"Consumo de {consumer}" + (f" | {sale.note}" if sale.note else ""))[:200]
+        _book_consumption(sale, consumer, group_fn)
     db.session.commit()
     return sale
+
+
+MAX_CONSUMOS_DAY = 5
+
+
+def _consumption_item(sale: PosSale) -> str:
+    return f"Venta #{sale.id} ({'en el local' if sale.channel == 'INT_LOCAL' else 'para llevar'})"
+
+
+def _book_consumption(sale: PosSale, consumer: str, group_fn=None) -> None:
+    """Pasa el consumo a la asistencia del día: se descuenta en la quincena, como los del Detalle."""
+    from models.attendance import Attendance, AttendanceConsumption, ConsumptionRequest
+    from models.user import User
+
+    ConsumptionRequest.__table__.create(bind=db.engine, checkfirst=True)
+    u = User.query.filter_by(username=consumer).first()
+    if u is None:
+        raise ValueError("Esa persona no existe.")
+    att = Attendance.query.filter_by(day=sale.day, employee=consumer).first()
+    if att is None:
+        att = Attendance(day=sale.day, employee=consumer, mode="AUTO")
+        db.session.add(att)
+        db.session.flush()
+    if att.group_code not in ("A", "B") and group_fn is not None:
+        att.group_code = group_fn(consumer, sale.day)
+    current = AttendanceConsumption.query.filter_by(attendance_id=att.id).all()
+    if len(current) >= MAX_CONSUMOS_DAY:
+        raise ValueError(f"{consumer} ya tiene {MAX_CONSUMOS_DAY} consumos hoy. Juntalos en el Detalle de la PC.")
+    item = _consumption_item(sale)
+    idx = max([int(c.idx or 0) for c in current] or [0]) + 1
+    db.session.add(AttendanceConsumption(attendance_id=att.id, idx=idx, item=item, amount=sale.total))
+    db.session.add(ConsumptionRequest(user_id=u.id, employee=consumer, day=sale.day, item=item[:80],
+                                      amount=sale.total, status="APPROVED", decided_by=sale.seller or "Ventas",
+                                      decided_at=datetime.utcnow(), comment="Cargado desde Ventas"))
+
+
+def _unbook_consumption(sale: PosSale) -> None:
+    from models.attendance import Attendance, AttendanceConsumption, ConsumptionRequest
+
+    consumer = (sale.note or "").split(" | ")[0].replace("Consumo de ", "", 1).strip()
+    item = _consumption_item(sale)
+    att = Attendance.query.filter_by(day=sale.day, employee=consumer).first()
+    if att is not None:
+        c = AttendanceConsumption.query.filter_by(attendance_id=att.id, item=item).first()
+        if c is not None:
+            db.session.delete(c)
+    for r in ConsumptionRequest.query.filter_by(employee=consumer, day=sale.day, item=item[:80]).all():
+        r.status = "REJECTED"
+        r.comment = "Venta anulada"
 
 
 def day_summary(day: date) -> dict:
@@ -343,7 +436,9 @@ def day_summary(day: date) -> dict:
     by_pay = {k: 0 for k in PAYMENTS}
     for s in sales:
         by_pay[s.payment] = by_pay.get(s.payment, 0) + int(s.total or 0)
-    return {"count": len(sales), "total": sum(by_pay.values()), "by_payment": by_pay}
+    paid = [s for s in sales if s.channel not in INTERNAL_CHANNELS]
+    # Los consumos internos se muestran aparte: no son plata que entra a la caja.
+    return {"count": len(paid), "total": sum(v for k, v in by_pay.items() if k != "CONSUMO"), "by_payment": by_pay}
 
 
 def toggle_favorite(product_id: int) -> bool:
@@ -394,8 +489,10 @@ def sales_report(day: date) -> dict:
     from models.caja import Shift
 
     sales = PosSale.query.filter_by(day=day).order_by(PosSale.created_at.asc()).all()
-    ok = [s for s in sales if s.status == "OK"]
-    ids = [s.id for s in ok]
+    all_ok = [s for s in sales if s.status == "OK"]
+    internal = [s for s in all_ok if s.channel in INTERNAL_CHANNELS]
+    ok = [s for s in all_ok if s.channel not in INTERNAL_CHANNELS]
+    ids = [s.id for s in all_ok]  # productos: también los consumos internos (bajan el stock)
     items = PosSaleItem.query.filter(PosSaleItem.sale_id.in_(ids)).all() if ids else []
     by_pay = {k: 0 for k in PAYMENTS}
     by_chan, by_seller, by_turn = {}, {}, {"MORNING": 0, "AFTERNOON": 0}
@@ -443,7 +540,9 @@ def sales_report(day: date) -> dict:
         "products": sorted(prods.items(), key=lambda kv: -kv[1]["total"]),
         "cost": cost_total, "cost_missing": cost_missing, "manual_weights": manual,
         "gift_g": gift_g, "gift_value": gift_value, "by_amount": by_amount,
-        "sales": ok,
+        "sales": all_ok,
+        "internal": [{"who": (s.note or "").split(" | ")[0].replace("Consumo de ", "", 1), "sale": s} for s in internal],
+        "internal_total": sum(s.total for s in internal),
         "voided": [s for s in sales if s.status != "OK"],
         "caja": caja, "has_caja": bool(shifts),
     }
@@ -454,6 +553,8 @@ def void_sale(sale: PosSale, who: str, reason: str) -> None:
         raise ValueError("Esa venta ya estaba anulada.")
     if not (reason or "").strip():
         raise ValueError("Escribí el motivo de la anulación.")
+    if sale.channel in INTERNAL_CHANNELS:
+        _unbook_consumption(sale)
     sale.status = "ANULADA"
     sale.voided_by = who
     sale.voided_at = datetime.utcnow()

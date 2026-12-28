@@ -1315,7 +1315,8 @@ register_consumption_routes(
     max_consumos=MAX_CONSUMOS,
 )
 register_role_context(app)
-register_pos_routes(app, login_required=login_required, current_user=current_user, BASE_CSS=BASE_CSS)
+register_pos_routes(app, login_required=login_required, current_user=current_user, BASE_CSS=BASE_CSS,
+                    attendance_service=attendance_service)
 register_pos_mobile_routes(app, mobile_login_required=mobile_login_required, mobile_current_user=mobile_current_user,
                            MOBILE_BASE_CSS=MOBILE_BASE_CSS)
 register_production_routes(app, login_required=login_required, current_user=current_user, BASE_CSS=BASE_CSS)

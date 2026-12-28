@@ -27,7 +27,7 @@ with c.session_transaction() as s:
 
 assert "Todavía no hay productos" in c.get("/ventas").get_data(as_text=True)
 t = c.post("/ventas/productos", data={"action": "seed"}).get_data(as_text=True)
-assert "96 producto(s) agregados" in t, t[:300]
+assert "100 producto(s) agregados" in t, t[:300]
 with app.app_context():
     clasico = PosProduct.query.filter_by(code=301).first()
     coca = PosProduct.query.filter_by(code=212).first()
@@ -62,6 +62,49 @@ with app.app_context():
     sid = PosSale.query.filter_by(payment="BNA").first().id
 c.post("/ventas/anular", data={"id": sid, "reason": "error de carga"})
 assert c.get("/ventas/api/resumen").get_json()["by_payment"]["BNA"] == 0
+
+# Consumo interno: no suma a la caja, va a la asistencia y se saca al anular
+with app.app_context():
+    from models.attendance import Attendance, AttendanceConsumption
+    from models.user import User
+    emp = User.query.get(uid).username
+    budin = PosProduct.query.filter(PosProduct.cost.isnot(None), PosProduct.unit == "UNIT").first()
+    b_id, b_cost, b_price = budin.id, budin.cost, budin.price
+    delivery = {p.code: p.id for p in PosProduct.query.filter_by(category="Delivery").all()}
+before = c.get("/ventas/api/resumen").get_json()
+assert "Elegí de quién" in c.post("/ventas/api/venta", json={"channel": "INT_LOCAL", "payment": "CONSUMO",
+                                   "items": [{"product_id": b_id}]}).get_json()["error"]
+assert not c.post("/ventas/api/venta", json={"channel": "INT_LOCAL", "payment": "EFECTIVO", "consumer": emp,
+                                             "items": [{"product_id": b_id}]}).get_json()["ok"]
+j = c.post("/ventas/api/venta", json={"channel": "INT_LOCAL", "payment": "CONSUMO", "consumer": emp,
+                                      "items": [{"product_id": b_id, "qty": 2}]}).get_json()
+assert j["ok"] and j["total"] == 2 * b_cost, j
+j2 = c.post("/ventas/api/venta", json={"channel": "INT_LLEVAR", "payment": "CONSUMO", "consumer": emp,
+                                       "items": [{"product_id": b_id}]}).get_json()
+assert j2["ok"] and j2["total"] == round(b_price * 0.8), j2
+after = c.get("/ventas/api/resumen").get_json()
+assert after["total"] == before["total"] and after["count"] == before["count"]
+assert after["by_payment"]["CONSUMO"] == 2 * b_cost + round(b_price * 0.8)
+with app.app_context():
+    att = Attendance.query.filter_by(employee=emp).first()
+    cons = AttendanceConsumption.query.filter_by(attendance_id=att.id).all()
+    assert sorted(x.amount for x in cons) == sorted([2 * b_cost, round(b_price * 0.8)])
+rep = c.get("/ventas/resumen").get_data(as_text=True)
+assert "Consumos internos" in rep and emp in rep
+c.post("/ventas/anular", data={"id": j["id"], "reason": "prueba"})
+with app.app_context():
+    cons = AttendanceConsumption.query.filter_by(attendance_id=att.id).all()
+    assert [x.amount for x in cons] == [round(b_price * 0.8)]
+# Delivery: 4 tarifas, solo en el local
+assert len(delivery) == 4
+j = c.post("/ventas/api/venta", json={"channel": "LOCAL", "payment": "EFECTIVO",
+                                      "items": [{"product_id": ids[1]}, {"product_id": delivery[1102]}]}).get_json()
+assert j["ok"] and j["total"] == 2800 + 2000
+assert not c.post("/ventas/api/venta", json={"channel": "PEDIDOSYA", "payment": "PEDIDOSYA",
+                                             "items": [{"product_id": delivery[1101]}]}).get_json()["ok"]
+with app.app_context():
+    PosSale.query.get(j["id"]).status = "ANULADA"
+    A.db.session.commit()
 
 # Etiquetas
 r = c.post("/ventas/etiquetas.pdf", data={"price": "1", f"n_{ids[1]}": "3"})
