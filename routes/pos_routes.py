@@ -182,7 +182,7 @@ POS_HTML = r"""
 
 {% if not products %}
 <div class="box" style="border-color:#e6b45b;background:#fff4d6;">Todavía no hay productos cargados.
-  {% if manager %}Entrá a <a href="{{ url_for('pos_products') }}">Productos y precios</a> y tocá "Cargar lista de noviembre 2026".{% endif %}</div>
+  {% if manager %}Entrá a <a href="{{ url_for('pos_products') }}">Productos y precios</a> y tocá "Cargar lista de productos".{% endif %}</div>
 {% endif %}
 
 <div class="pos">
@@ -725,7 +725,7 @@ PRODUCTS_HTML = """
 </form>
 <h3>Productos</h3>
 <form method="post" style="display:inline;"><input type="hidden" name="action" value="seed">
-  <button class="btn">{{ 'Cargar lista de noviembre 2026' if not rows else 'Agregar los que falten de la lista de noviembre 2026' }}</button></form>
+  <button class="btn">{{ 'Cargar lista de productos' if not rows else 'Agregar los que falten de la lista (incluye Navidad)' }}</button></form>
 <div class="muted" style="margin:6px 0 10px;">Precio de PedidosYa/Rappi: ya incluye la comisión. Por kilo para el chipá horneado.
   El código corto se tipea en la venta; el código de barras puede ser el de fábrica (escanealo en el campo) o el interno que arma el programa.</div>
 <form method="post"><input type="hidden" name="action" value="save">

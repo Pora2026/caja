@@ -24,7 +24,7 @@ with app.app_context():
 pc = app.test_client()
 with pc.session_transaction() as s:
     s["user_id"] = aid
-assert "79 producto(s) agregados" in pc.post("/ventas/productos", data={"action": "seed"}).get_data(as_text=True)
+assert "96 producto(s) agregados" in pc.post("/ventas/productos", data={"action": "seed"}).get_data(as_text=True)
 with app.app_context():
     clasico = PosProduct.query.filter_by(code=301).first().id
 
