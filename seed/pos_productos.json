@@ -985,5 +985,45 @@
   "price_apps": null,
   "quick": false,
   "description": "1 kg de chipá clásico + 1/2 kg de surtidos"
+ },
+ {
+  "code": 1101,
+  "name": "Delivery hasta 5 min",
+  "category": "Delivery",
+  "unit": "UNIT",
+  "cost": null,
+  "price": 1500,
+  "price_apps": null,
+  "quick": false
+ },
+ {
+  "code": 1102,
+  "name": "Delivery 6 a 10 min",
+  "category": "Delivery",
+  "unit": "UNIT",
+  "cost": null,
+  "price": 2000,
+  "price_apps": null,
+  "quick": false
+ },
+ {
+  "code": 1103,
+  "name": "Delivery 11 a 15 min",
+  "category": "Delivery",
+  "unit": "UNIT",
+  "cost": null,
+  "price": 2500,
+  "price_apps": null,
+  "quick": false
+ },
+ {
+  "code": 1104,
+  "name": "Delivery 16 min o más",
+  "category": "Delivery",
+  "unit": "UNIT",
+  "cost": null,
+  "price": 3000,
+  "price_apps": null,
+  "quick": false
  }
 ]
