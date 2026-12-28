@@ -54,10 +54,11 @@ sale("BNA", 1, "Bernardo")      # 2.800
 
 assert c.get("/ventas/cierre").status_code == 302
 p = c.get(f"/caja/shift/{sid}/cierre").get_data(as_text=True)
-assert "Contá el efectivo" in p and f"<option selected>{pato}</option>" in p, p[:500]
+assert "Efectivo total que hay en la caja" in p and f"<option selected>{pato}</option>" in p, p[:500]
+assert "hielo" in p   # egresos del turno a la vista
 assert "Debería haber" not in p   # cierre ciego
 # Efectivo: debería haber 10.000 + 28.000 - 1.000 = 37.000. Contamos 36.000 (falta 1.000 = 3,6 % -> amarillo)
-form = {"action": "compare", "closer": pato, "b_10000": "3", "b_2000": "3", "coins": "0", "cash_final": "12000",
+form = {"action": "compare", "closer": pato, "cash_total": "36000", "cash_final": "12000",
         "r_MP": "16800", "r_BNA": "2800", "r_PEDIDOSYA": "0", "r_RAPPI": "0", "apps_orders": ""}
 p = c.post(f"/caja/shift/{sid}/cierre", data=form).get_data(as_text=True)
 assert "Debería haber" in p and "$ 37.000" in p and "$ 36.000" in p and 'class="warn"' in p, p[-3000:]
@@ -70,7 +71,7 @@ with app.app_context():
     assert A.db.session.get(Shift, sid).status == "OPEN"
 # Volver a contar conserva lo cargado
 p = c.post(f"/caja/shift/{sid}/cierre", data=dict(form2, action="back")).get_data(as_text=True)
-assert "Contá el efectivo" in p and 'value="12000"' in p
+assert "Efectivo total" in p and 'value="12000"' in p and 'value="36000"' in p
 p = c.post(f"/caja/shift/{sid}/cierre", data=dict(form2, why_MP="un QR fue a otra cuenta", why_EFECTIVO="vuelto")).get_data(as_text=True)
 assert "Turno cerrado" in p and "wa.me" in p and "un QR fue a otra cuenta" in p, p[-2000:]
 with app.app_context():
@@ -90,4 +91,6 @@ with app.app_context():
     assert A.db.session.get(Shift, sid).sales_mp == 10000 and ShiftClose.query.filter_by(shift_id=sid).count() == 1
 assert "Probar con el turno" in c.get("/ventas/cierre").get_data(as_text=True)
 assert "Cierre de caja" in c.get("/ventas").get_data(as_text=True)
+p = c.get(f"/caja/shift/{sid}").get_data(as_text=True)
+assert "Descuento MP" in p and 'mp_fee_lbl">-$' in p, p[p.find("Descuento MP"):p.find("Descuento MP") + 200]
 print("smoke cierre OK")

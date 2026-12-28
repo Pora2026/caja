@@ -62,12 +62,12 @@ CIERRE_HTML = """
       <div class="muted">{{ expenses|length }} cargado(s). <a href="{{ url_for('shift', id=s.id, d=s.day.isoformat()) }}">Agregar en Caja</a></div></div>
   </div></div>
 
-  <div class="card"><h3>💵 Contá el efectivo</h3>
-    <div class="muted" style="margin-bottom:8px;">Contá todo lo que hay en la caja, antes de retirar. Poné cuántos billetes hay de cada uno.</div>
-    <table class="bills">{% for b in bills %}<tr><td><b>{{ money(b) }}</b></td><td>× <input name="b_{{ b }}" inputmode="numeric" data-b="{{ b }}" value="{{ f.get('b_' ~ b, '') }}"></td><td class="r" id="sb_{{ b }}"></td></tr>{% endfor %}
-      <tr><td><b>Monedas ($)</b></td><td><input name="coins" inputmode="numeric" id="coins" value="{{ f.get('coins', '') }}"></td><td></td></tr>
-      <tr><td colspan="2"><b>Total contado</b></td><td class="r big" id="counted">$ 0</td></tr></table>
-  </div>
+  <div class="card"><h3>💵 Efectivo</h3><div class="g2">
+    <div><label>Efectivo total que hay en la caja ($)</label><input name="cash_total" id="cash_total" inputmode="numeric" required value="{{ f.get('cash_total', '') }}">
+      <div class="muted">Todo lo que hay, antes de retirar. Los egresos ya pagados no van: ya salieron de la caja.</div></div>
+    {% if expenses %}<div><label>Egresos pagados en efectivo</label>
+      {% for e in expenses %}<div class="muted">{{ e.category }}{% if e.note %} ({{ e.note }}){% endif %}: <b>{{ money(e.amount) }}</b></div>{% endfor %}</div>{% endif %}
+  </div></div>
 
   <div class="card"><h3>📱 Lo que dicen las apps del turno</h3><div class="g2">
     <div><label>Mercado Pago ($)</label><input name="r_MP" inputmode="numeric" value="{{ f.get('r_MP', '') }}" placeholder="todo lo cobrado"></div>
@@ -85,8 +85,7 @@ CIERRE_HTML = """
 <script>
 const money=v=>'$ '+Math.round(v||0).toLocaleString('es-AR'); const n=s=>parseInt(String(s||'').replace(/\\D/g,''),10)||0;
 const KEY='cierre_{{ s.id }}{{ '_prueba' if prueba else '' }}';
-function calc(){ let t=0; document.querySelectorAll('[data-b]').forEach(i=>{ const v=n(i.value)*(+i.dataset.b); t+=v; document.getElementById('sb_'+i.dataset.b).textContent=v?money(v):''; });
-  t+=n(document.getElementById('coins').value); document.getElementById('counted').textContent=money(t);
+function calc(){ const t=n(document.getElementById('cash_total').value);
   document.getElementById('retiro').textContent=money(Math.max(0, t-n(document.getElementById('cash_final').value)));
   const d={}; document.querySelectorAll('#cf input,#cf select').forEach(i=>{ if(i.name&&i.name!=='action') d[i.name]=i.value; }); localStorage.setItem(KEY, JSON.stringify(d)); }
 try{ const d=JSON.parse(localStorage.getItem(KEY)||'null'); if(d && {{ 'false' if f else 'true' }}) Object.entries(d).forEach(([k,v])=>{ const i=document.querySelector(`#cf [name="${k}"]`); if(i) i.value=v; }); }catch(e){}

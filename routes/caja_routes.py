@@ -485,8 +485,8 @@ def register_caja_routes(
         <div>
           Ventas Mercado Pago:<br>
           <input type="number" name="sales_mp" min="0" value="{{s.sales_mp}}" {{'disabled' if s.status=='CLOSED' else ''}} id="mp_input">
-          <div class="muted" style="margin-top:4px;font-size:12px;">Descuento MP ({{ mp_rate.pct }} %): <b id="mp_fee_lbl">-</b><br>
-            Te queda: <b id="mp_net_lbl">-</b><br>
+          <div class="muted" style="margin-top:4px;font-size:12px;">{% set mp_fee = ((s.sales_mp or 0) * mp_rate.pct / 100)|round|int %}Descuento MP ({{ mp_rate.pct }} %): <b id="mp_fee_lbl">-{{ mp_fee|money }}</b><br>
+            Te queda: <b id="mp_net_lbl">{{ ((s.sales_mp or 0) - mp_fee)|money }}</b><br>
             <span title="IIBB {{ mp_rate.iibb }} % + cargo {{ mp_rate.fee_pct }} %">{{ 'según cómo cobraron en Ventas' if mp_rate.from_sales else 'IIBB + cargo de dinero en cuenta' }}</span></div>
         </div>
         <div>
@@ -647,7 +647,7 @@ def register_caja_routes(
         <div><b>Egresos total:</b> <span id="egresos_total_lbl">{{ egresos_total|money }}</span></div>
         <div><b>Ingreso total (bruto):</b> <span id="ingreso_bruto_lbl">{{ ingreso_bruto|money }}</span></div>
         <div><b>Ingreso neto:</b> <span id="ingreso_neto_lbl">{{ ingreso_neto|money }}</span></div>
-      <div><b>Ingreso neto después de MP:</b> <span id="ingreso_neto_mp_lbl">-</span> <span class="muted">(estimado)</span></div>
+      <div><b>Ingreso neto después de MP:</b> <span id="ingreso_neto_mp_lbl">{{ (ingreso_neto - (((s.sales_mp or 0) * mp_rate.pct / 100)|round|int))|money }}</span> <span class="muted">(estimado)</span></div>
         <div><b>Efectivo disponible:</b> <span id="ef_disp_lbl">{{ efectivo_disponible|money }}</span></div>
       </div>
       <div class="muted" style="margin-top:6px;">

@@ -67,6 +67,9 @@ def compare(opening: int, egresos: int, sales: dict, real: dict) -> list[dict]:
 
 
 def counted_cash(form) -> tuple[int, dict]:
+    raw = str(form.get("cash_total") or "").replace(".", "").replace("$", "").strip()
+    if raw.isdigit():  # efectivo total, cargado de una vez
+        return int(raw), {}
     bills = {}
     total = 0
     for b in BILLS:
