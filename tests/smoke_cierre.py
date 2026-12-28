@@ -54,10 +54,11 @@ sale("BNA", 1, "Bernardo")      # 2.800
 
 assert c.get("/ventas/cierre").status_code == 302
 p = c.get(f"/caja/shift/{sid}/cierre").get_data(as_text=True)
-assert "Contá el efectivo" in p and f"<option selected>{pato}</option>" in p, p[:500]
+assert "Efectivo total que hay en la caja" in p and f"<option selected>{pato}</option>" in p, p[:500]
+assert "hielo" in p   # egresos del turno a la vista
 assert "Debería haber" not in p   # cierre ciego
 # Efectivo: debería haber 10.000 + 28.000 - 1.000 = 37.000. Contamos 36.000 (falta 1.000 = 3,6 % -> amarillo)
-form = {"action": "compare", "closer": pato, "b_10000": "3", "b_2000": "3", "coins": "0", "cash_final": "12000",
+form = {"action": "compare", "closer": pato, "cash_total": "36000", "cash_final": "12000",
         "r_MP": "16800", "r_BNA": "2800", "r_PEDIDOSYA": "0", "r_RAPPI": "0", "apps_orders": ""}
 p = c.post(f"/caja/shift/{sid}/cierre", data=form).get_data(as_text=True)
 assert "Debería haber" in p and "$ 37.000" in p and "$ 36.000" in p and 'class="warn"' in p, p[-3000:]
@@ -70,7 +71,7 @@ with app.app_context():
     assert A.db.session.get(Shift, sid).status == "OPEN"
 # Volver a contar conserva lo cargado
 p = c.post(f"/caja/shift/{sid}/cierre", data=dict(form2, action="back")).get_data(as_text=True)
-assert "Contá el efectivo" in p and 'value="12000"' in p
+assert "Efectivo total" in p and 'value="12000"' in p and 'value="36000"' in p
 p = c.post(f"/caja/shift/{sid}/cierre", data=dict(form2, why_MP="un QR fue a otra cuenta", why_EFECTIVO="vuelto")).get_data(as_text=True)
 assert "Turno cerrado" in p and "wa.me" in p and "un QR fue a otra cuenta" in p, p[-2000:]
 with app.app_context():
@@ -90,4 +91,43 @@ with app.app_context():
     assert A.db.session.get(Shift, sid).sales_mp == 10000 and ShiftClose.query.filter_by(shift_id=sid).count() == 1
 assert "Probar con el turno" in c.get("/ventas/cierre").get_data(as_text=True)
 assert "Cierre de caja" in c.get("/ventas").get_data(as_text=True)
+p = c.get(f"/caja/shift/{sid}").get_data(as_text=True)
+assert "Descuento MP" in p and 'mp_fee_lbl">-$' in p, p[p.find("Descuento MP"):p.find("Descuento MP") + 200]
+# Turno tarde: egresos cargados en el mismo cierre (cadete con viajes de Ventas y otro egreso)
+with app.app_context():
+    dlv = PosProduct.query.filter_by(code=1102).first().id   # delivery 6 a 10 min, $ 2.000
+    sh2 = Shift(day=today, turn="AFTERNOON", responsible=pato, opening_cash=20000)
+    A.db.session.add(sh2)
+    A.db.session.commit()
+    sid2 = sh2.id
+j = c.post("/ventas/api/venta", json={"channel": "LOCAL", "payment": "EFECTIVO", "seller": pato,
+                                      "items": [{"product_id": coca}, {"product_id": dlv}]}).get_json()
+assert j["ok"], j
+with app.app_context():   # 17 hs local
+    s = A.db.session.get(PosSale, j["id"])
+    s.created_at = datetime.combine(today, datetime.min.time()) + timedelta(hours=20)
+    A.db.session.commit()
+p = c.get(f"/caja/shift/{sid2}/cierre").get_data(as_text=True)
+assert 'name="cad_q1" value="1"' in p and 'id="cad_on" style="width:auto;" checked' in p, p[p.find("cad_q1") - 200:p.find("cad_q1") + 100]
+f3 = {"action": "compare", "closer": pato, "cash_total": "12500", "cash_final": "5000", "r_MP": "0", "r_BNA": "0",
+      "r_PEDIDOSYA": "0", "r_RAPPI": "0", "cad_on": "1", "cad_r0": "1500", "cad_r1": "2000", "cad_r2": "2500", "cad_r3": "3000",
+      "cad_r4": "2500", "cad_q0": "0", "cad_q1": "1", "cad_q2": "0", "cad_q3": "0", "cad_in": "16:55", "cad_out": "20:50",
+      "cad_cons": "", "eg_cat_0": "Otros (requiere nota)", "eg_amt_0": "500", "eg_note_0": ""}
+assert "necesitan una nota" in c.post(f"/caja/shift/{sid2}/cierre", data=f3).get_data(as_text=True)
+f3.update(eg_cat_0="Insumos urgentes")
+p = c.post(f"/caja/shift/{sid2}/cierre", data=f3).get_data(as_text=True)
+# debería haber 20.000 + 4.800 - 11.800 (cadete: 2.000 + 3,92 h x 2.500) - 500 = 12.500
+assert "Egresos de este cierre" in p and "$ 11.800" in p and "$ 12.500" in p and 'class="ok"' in p, p[-3000:]
+with app.app_context():
+    assert CashExpense.query.filter_by(shift_id=sid2).count() == 0   # comparar no guarda nada
+p = c.post(f"/caja/shift/{sid2}/cierre", data=dict(f3, action="close")).get_data(as_text=True)
+assert "Turno cerrado" in p, p[-1500:]
+with app.app_context():
+    eg = sorted((e.category, e.amount) for e in CashExpense.query.filter_by(shift_id=sid2).all())
+    assert eg == [("Delivery / Cadete (efectivo)", 11800), ("Insumos urgentes", 500)], eg
+    assert A.db.session.get(Shift, sid2).hour_in == "16:55"
+# Modo prueba con egresos nuevos: no agrega nada
+c.post(f"/caja/shift/{sid2}/cierre", data=dict(f3, action="close", prueba="1"))
+with app.app_context():
+    assert CashExpense.query.filter_by(shift_id=sid2).count() == 2
 print("smoke cierre OK")
