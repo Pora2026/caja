@@ -88,6 +88,9 @@ class ModelExtractionTests(unittest.TestCase):
             "waste_entry",
             "supply",
             "supply_count",
+            "pos_order",
+            "pos_order_item",
+            "pos_order_reminder",
         }
         with self.app.app_context():
             db.create_all()
