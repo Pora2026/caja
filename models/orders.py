@@ -20,6 +20,8 @@ class PosOrder(db.Model):
     pay_mode = db.Column(db.String(10), nullable=False, default="SENA")  # SENA / TOTAL
     status = db.Column(db.String(12), nullable=False, default="PENDIENTE")  # PENDIENTE / ENTREGADO / CANCELADO
     notes = db.Column(db.String(300))
+    shipping = db.Column(db.String(8), nullable=False, default="RETIRA")  # RETIRA (en el local) / ENVIO (cadetería)
+    address = db.Column(db.String(150))
     deposit_sale_id = db.Column(db.Integer)  # venta de la seña
     balance_sale_id = db.Column(db.Integer)  # venta del saldo, al entregar
     closed_at = db.Column(db.DateTime)

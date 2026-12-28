@@ -66,14 +66,30 @@ s = c.get("/ventas/api/resumen").get_json()
 assert s["by_payment"]["EFECTIVO"] == 15750 and s["total"] == 31500
 rep = c.get("/ventas/resumen").get_data(as_text=True)
 assert "Señas y saldos de pedidos" in rep and "$ 31.500" in rep
+# Con envío: suma el delivery y pide la dirección
+with app.app_context():
+    dlv = PosProduct.query.filter_by(code=1103).first().id   # 11 a 15 min, $ 2.500
+base = {"action": "new", "customer": "Eva", "deliver_at": when.strftime("%Y-%m-%dT%H:%M"),
+        "items": json.dumps([{"product_id": pan_id, "qty": 1}]), "pay_mode": "TOTAL", "payment": "MP",
+        "shipping": "ENVIO", "delivery_id": str(dlv)}
+assert "Falta la dirección" in c.post("/ventas/pedidos", data=base).get_data(as_text=True)
+t = c.post("/ventas/pedidos", data=dict(base, address="Belgrano 123")).get_data(as_text=True)
+assert "Cobrado ahora: $ 11.500" in t and "Envío a Belgrano 123 (Delivery 11 a 15 min, $ 2.500)" in t, t[:800]
+assert "Retira en el local" in t
+with app.app_context():
+    eva = PosOrder.query.filter_by(customer="Eva").first()
+    eva_id = eva.id
+c.post("/ventas/pedidos", data={"action": "cancel", "id": str(eva_id), "refund": "1"})
 # Pago total y cancelación con devolución
 t = c.post("/ventas/pedidos", data={"action": "new", "customer": "Luis", "deliver_at": when.strftime("%Y-%m-%dT%H:%M"),
                                     "items": json.dumps([{"product_id": pan_id, "qty": 1}]), "pay_mode": "TOTAL",
                                     "payment": "EFECTIVO"}).get_data(as_text=True)
-assert "Pedido #2 guardado. Cobrado ahora: $ 9.000" in t, t[:600]
-c.post("/ventas/pedidos", data={"action": "cancel", "id": "2", "refund": "1"})
+assert "Cobrado ahora: $ 9.000" in t, t[:600]
 with app.app_context():
-    assert A.db.session.get(PosOrder, 2).status == "CANCELADO"
+    lid = PosOrder.query.filter_by(customer="Luis").first().id
+c.post("/ventas/pedidos", data={"action": "cancel", "id": str(lid), "refund": "1"})
+with app.app_context():
+    assert A.db.session.get(PosOrder, lid).status == "CANCELADO"
 assert c.get("/ventas/api/resumen").get_json()["total"] == 31500
 # Errores
 t = c.post("/ventas/pedidos", data={"action": "new", "customer": "", "deliver_at": "", "items": "[]"}).get_data(as_text=True)
