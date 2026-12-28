@@ -13,19 +13,22 @@ CHANNELS = {"LOCAL": "Local", "PEDIDOSYA": "PedidosYa", "RAPPI": "Rappi", "MAYOR
 # Consumo del personal: no entra plata, baja el stock y se descuenta del sueldo.
 INTERNAL_CHANNELS = ("INT_LOCAL", "INT_LLEVAR")
 TAKEAWAY_DISCOUNT = 0.20  # para llevar: 20 % menos que el precio local; en el local: al costo
-PAYMENTS = {"EFECTIVO": "Efectivo", "MP": "Mercado Pago", "MP_DEB": "MP débito", "MP_CRED": "MP crédito", "BNA": "BNA (acreditación diferida)",
+PAYMENTS = {"EFECTIVO": "Efectivo", "MP": "MP QR", "MP_TRANSF": "MP transferencia", "MP_DEB": "MP débito", "MP_CRED": "MP crédito", "BNA": "BNA (acreditación diferida)",
             "PEDIDOSYA": "PedidosYa", "RAPPI": "Rappi", "CONSUMO": "A cuenta del sueldo"}
 # Medios que se pueden usar en cada canal.
-CHANNEL_PAYMENTS = {"LOCAL": ("EFECTIVO", "MP", "MP_DEB", "MP_CRED", "BNA"),
-                    "MAYORISTA": ("EFECTIVO", "MP", "MP_DEB", "MP_CRED", "BNA"),
+CHANNEL_PAYMENTS = {"LOCAL": ("EFECTIVO", "MP", "MP_TRANSF", "MP_DEB", "MP_CRED", "BNA"),
+                    "MAYORISTA": ("EFECTIVO", "MP", "MP_TRANSF", "MP_DEB", "MP_CRED", "BNA"),
                     "PEDIDOSYA": ("PEDIDOSYA",), "RAPPI": ("RAPPI",),
                     "INT_LOCAL": ("CONSUMO",), "INT_LLEVAR": ("CONSUMO",)}
-MP_PAYMENTS = ("MP", "MP_DEB", "MP_CRED")
+MP_PAYMENTS = ("MP", "MP_TRANSF", "MP_DEB", "MP_CRED")
 # Descuentos de Mercado Pago (en %, con IVA). Se editan en Productos y precios.
 # IIBB (SIRTAC) sale del padrón de cada mes. Cargo: 0,8 % + IVA dinero en cuenta, 1,35 % + IVA débito,
 # 5,99 % + IVA crédito al instante (tarifas de dic/2026, comprobadas con cobros reales del local).
-RATE_DEFAULTS = {"iibb": 2.5, "MP": 0.968, "MP_DEB": 1.6335, "MP_CRED": 7.2479, "cash_disc": 10.0}
-RATE_LABELS = {"iibb": "Retención IIBB (SIRTAC)", "MP": "Cargo MP dinero en cuenta",
+# Transferencia al alias o CVU: MP no cobra cargo; IIBB (SIRCUPA) según padrón (0 si no retienen).
+RATE_DEFAULTS = {"iibb": 2.5, "MP": 0.968, "MP_DEB": 1.6335, "MP_CRED": 7.2479,
+                 "iibb_transf": 0.0, "MP_TRANSF": 0.0, "cash_disc": 10.0}
+RATE_LABELS = {"iibb": "Retención IIBB QR y tarjeta (SIRTAC)", "MP": "Cargo MP QR",
+               "iibb_transf": "Retención IIBB transferencia (SIRCUPA)", "MP_TRANSF": "Cargo MP transferencia",
                "MP_DEB": "Cargo MP débito", "MP_CRED": "Cargo MP crédito", "cash_disc": "Descuento por pago en efectivo"}
 DELIVERY_KEY = "pos_delivery_v1"  # PaySetting: ya se crearon los productos y la categoría Delivery
 STOCK_UNITS = {"KG": "kg", "UNIT": "unidades", "DOCENA": "docenas"}
@@ -130,7 +133,8 @@ def mp_fees(by_payment: dict, rates: dict | None = None) -> dict:
         g = int(by_payment.get(k, 0) or 0)
         if not g:
             continue
-        i, f = round(g * rates["iibb"] / 100), round(g * rates[k] / 100)
+        i = round(g * rates["iibb_transf" if k == "MP_TRANSF" else "iibb"] / 100)
+        f = round(g * rates[k] / 100)
         rows.append({"key": k, "gross": g, "iibb": i, "fee": f, "net": g - i - f})
         gross, iibb, fee = gross + g, iibb + i, fee + f
     return {"rows": rows, "gross": gross, "iibb": iibb, "fee": fee, "net": gross - iibb - fee,
@@ -594,11 +598,14 @@ def sales_report(day: date) -> dict:
         r["total"] += s.total
         by_turn["MORNING" if _hour_local(s.created_at) < 14 else "AFTERNOON"] += s.total
     prods, cost_total, cost_missing, manual = {}, 0, 0, 0
-    gift_g, gift_value, by_amount, cash_disc, cash_disc_n = 0, 0, 0, 0, 0
+    gift_g, gift_value, by_amount, cash_disc, cash_disc_n, orders_money = 0, 0, 0, 0, 0, 0
     for it in items:
-        if it.product_id is None:  # descuento por pago en efectivo
-            cash_disc += -it.total
-            cash_disc_n += 1
+        if it.product_id is None:
+            if it.total < 0:  # descuento por pago en efectivo
+                cash_disc += -it.total
+                cash_disc_n += 1
+            else:  # seña o saldo de un pedido por encargo
+                orders_money += it.total
             continue
         if it.real_g and it.weight_g and it.real_g > it.weight_g:
             gift_g += it.real_g - it.weight_g
@@ -640,7 +647,7 @@ def sales_report(day: date) -> dict:
         "voided": [s for s in sales if s.status != "OK"],
         "caja": caja, "has_caja": bool(shifts),
         "mp_total": sum(by_pay.get(k, 0) for k in MP_PAYMENTS), "mp": mp_fees(by_pay),
-        "cash_disc": cash_disc, "cash_disc_n": cash_disc_n,
+        "cash_disc": cash_disc, "cash_disc_n": cash_disc_n, "orders_money": orders_money,
     }
 
 

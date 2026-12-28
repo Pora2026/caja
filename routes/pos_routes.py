@@ -183,6 +183,7 @@ tr.disc td{color:#15803d;font-weight:700;}
     <h2>Ventas</h2><span class="vdate">{{ today_txt }}</span></div>
   <nav class="vnav">
     <a class="vbtn main" href="{{ url_for('pos_report') }}"><span>📊</span>Resumen del día</a>
+    <a class="vbtn" href="{{ url_for('pos_orders') }}"><span>📦</span>Pedidos{% if orders_pending %} ({{ orders_pending }}){% endif %}</a>
     {% if manager %}
     <a class="vbtn" href="{{ url_for('pos_products') }}"><span>🏷️</span>Productos y precios</a>
     <a class="vbtn" href="{{ url_for('pos_labels') }}"><span>🖨️</span>Etiquetas</a>
@@ -274,8 +275,9 @@ tr.disc td{color:#15803d;font-weight:700;}
   <div class="mrow" style="justify-content:center;"><button class="btn2" type="button" id="wm-x">Volver a pesar</button></div>
 </div></div>
 <div class="modal" id="card-modal"><div class="mbox" style="text-align:center;">
-  <h3>💳 Mercado Pago con tarjeta</h3>
-  <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;">
+  <h3>Mercado Pago: otro medio</h3>
+  <div style="display:grid;grid-template-columns:1fr 1fr 1fr;gap:8px;">
+    <button class="btn" type="button" id="cm-transf" style="padding:14px 6px;font-size:16px;">Transferencia</button>
     <button class="btn" type="button" id="cm-deb" style="padding:14px 6px;font-size:16px;">Débito</button>
     <button class="btn" type="button" id="cm-cred" style="padding:14px 6px;font-size:16px;">Crédito</button></div>
   <div class="mrow" style="justify-content:center;"><button class="btn2" type="button" id="cm-x">Cancelar</button></div>
@@ -483,7 +485,7 @@ function render(){
   db.textContent = t.disc ? `🏷 Descuento ${CASH_DISC} % efectivo aplicado (tocá para sacarlo)` : `🏷 Aplicar descuento ${CASH_DISC} % efectivo`;
   $('total').textContent = money(total);
   const pay=$('pay'); pay.innerHTML='';
-  CH_PAY[t.channel].forEach(k=>{ if(k==='MP_CRED') return; const b=document.createElement('button'); b.textContent=(k==='MP_DEB'?'💳 MP tarjeta':PAYMENTS[k]); b.className=(k==='BNA'?'bna':(k==='PEDIDOSYA'||k==='RAPPI'?'app':(k==='CONSUMO'?'int':(k==='MP_DEB'?'card':'')))); b.disabled=!t.cart.length||missing||(isInt(t.channel)&&!t.consumer)||(!!disc&&k!=='EFECTIVO');
+  CH_PAY[t.channel].forEach(k=>{ if(k==='MP_CRED'||k==='MP_TRANSF') return; const b=document.createElement('button'); b.textContent=(k==='MP_DEB'?'MP otro (transf. o tarjeta)':(k==='MP'?'Mercado Pago (QR)':PAYMENTS[k])); b.className=(k==='BNA'?'bna':(k==='PEDIDOSYA'||k==='RAPPI'?'app':(k==='CONSUMO'?'int':(k==='MP_DEB'?'card':'')))); b.disabled=!t.cart.length||missing||(isInt(t.channel)&&!t.consumer)||(!!disc&&k!=='EFECTIVO');
     b.onclick=()=>{ if(k==='MP_DEB'){ $('card-modal').classList.add('on'); return; } checkout(k); }; pay.appendChild(b); });
   if(missing) say(isInt(t.channel) ? 'Hay productos sin costo cargado para consumo interno.' : 'Hay productos sin precio para este canal.', false);
   showCat(curCat); persist();
@@ -549,6 +551,7 @@ $('consumer').onchange=()=>{ T().consumer=$('consumer').value; render(); };
 $('int-mode').onchange=()=>{ T().channel=$('int-mode').value; render(); };
 $('disc-btn').onclick=()=>{ T().disc=!T().disc; render(); };
 $('cm-deb').onclick=()=>{ $('card-modal').classList.remove('on'); checkout('MP_DEB'); };
+$('cm-transf').onclick=()=>{ $('card-modal').classList.remove('on'); checkout('MP_TRANSF'); };
 $('cm-cred').onclick=()=>{ $('card-modal').classList.remove('on'); checkout('MP_CRED'); };
 $('cm-x').onclick=()=>$('card-modal').classList.remove('on');
 // Lector de códigos: escribe el número y manda Enter.
@@ -633,6 +636,7 @@ $('sc-connect').onclick=async()=>{
 if('serial' in navigator){ navigator.serial.getPorts().then(ps=>{ if(ps.length) openPort(ps[0]).catch(()=>{}); }); }
 render(); loadSummary(); $('scan').focus();
 </script>
+{{ reminder_js|safe }}
 </body>
 </html>
 """
@@ -694,6 +698,7 @@ REPORT_HTML = """
   <tr><th>Total ({{ r.mp.pct }} %)</th><th class="r">{{ money(r.mp.gross) }}</th><th class="r">−{{ money(r.mp.iibb) }}</th>
     <th class="r">−{{ money(r.mp.fee) }}</th><th class="r">{{ money(r.mp.net) }}</th></tr>
 </table>{% endif %}
+{% if r.orders_money %}<div class="muted">📦 Señas y saldos de pedidos por encargo: <b>{{ money(r.orders_money) }}</b> (están en el total, por medio de pago).</div>{% endif %}
 {% if r.cash_disc %}<div class="muted">🏷 Descuento en efectivo: <b>{{ money(r.cash_disc) }}</b> en {{ r.cash_disc_n }} venta(s).</div>{% endif %}
 
 <div class="two">
@@ -1005,6 +1010,18 @@ def register_pos_routes(app, *, login_required, current_user, BASE_CSS, attendan
     def _allowed():
         return can_use_pos(_me())
 
+    def _reminder_js():
+        from routes.orders_routes import reminder_script
+
+        return reminder_script()
+
+    def _orders_pending():
+        from models.orders import PosOrder
+        from services.orders_service import ensure_tables as ensure_order_tables
+
+        ensure_order_tables()
+        return PosOrder.query.filter_by(status="PENDIENTE").count()
+
     def _sellers(me):
         from models.user import User
 
@@ -1081,6 +1098,7 @@ def register_pos_routes(app, *, login_required, current_user, BASE_CSS, attendan
             photo_api_json=json.dumps(url_for("pos_api_photo")),
             fav_api_json=json.dumps(url_for("pos_api_fav")), price_api_json=json.dumps(url_for("pos_api_price")),
             margin_g=get_margin_g(), cash_disc=f"{get_rates()['cash_disc']:g}",
+            reminder_js=_reminder_js(), orders_pending=_orders_pending(),
         )
 
     @app.route("/ventas/foto/<kind>/<int:ref_id>", endpoint="pos_photo")
