@@ -52,6 +52,7 @@ from routes.attendance_quick_routes import register_attendance_quick_routes
 from routes.rrhh_mobile_routes import register_rrhh_routes
 from routes.push_routes import register_push_routes
 from routes.consumption_mobile_routes import register_consumption_routes
+from routes.apps_routes import register_apps_routes
 from routes.orders_routes import register_orders_routes
 from routes.pos_routes import register_pos_mobile_routes, register_pos_routes
 from routes.production_routes import register_production_mobile_routes, register_production_routes
@@ -1325,6 +1326,7 @@ register_pos_mobile_routes(app, mobile_login_required=mobile_login_required, mob
                            MOBILE_BASE_CSS=MOBILE_BASE_CSS)
 register_production_routes(app, login_required=login_required, current_user=current_user, BASE_CSS=BASE_CSS)
 register_orders_routes(app, login_required=login_required, current_user=current_user, BASE_CSS=BASE_CSS)
+register_apps_routes(app, login_required=login_required, current_user=current_user, BASE_CSS=BASE_CSS)
 register_production_mobile_routes(app, mobile_login_required=mobile_login_required, mobile_current_user=mobile_current_user,
                                   MOBILE_BASE_CSS=MOBILE_BASE_CSS)
 

@@ -80,7 +80,14 @@ with app.app_context():
     assert s.status == "CLOSED" and s.sales_cash == 24000 and s.sales_mp == 10000 and s.sales_bna == 2800
     assert cl.ending_cash == 12000 and cl.withdrawn_cash == 24000 and cl.difference == -1000 and cl.close_ok == 0
     assert au.closer == pato and au.counted_cash == 36000 and "vuelto" in au.reasons_json
-# Ya cerrado: vuelve al turno
+# Ya cerrado: vuelve al turno, salvo en modo prueba (que no guarda nada)
 assert c.get(f"/caja/shift/{sid}/cierre").status_code == 302
+p = c.get(f"/caja/shift/{sid}/cierre?prueba=1").get_data(as_text=True)
+assert "Modo prueba" in p and 'name="prueba" value="1"' in p
+p = c.post(f"/caja/shift/{sid}/cierre", data=dict(form2, prueba="1", r_MP="1", why_MP="x", why_EFECTIVO="y")).get_data(as_text=True)
+assert "prueba: no se guardó nada" in p, p[-1500:]
+with app.app_context():
+    assert A.db.session.get(Shift, sid).sales_mp == 10000 and ShiftClose.query.filter_by(shift_id=sid).count() == 1
+assert "Probar con el turno" in c.get("/ventas/cierre").get_data(as_text=True)
 assert "Cierre de caja" in c.get("/ventas").get_data(as_text=True)
 print("smoke cierre OK")

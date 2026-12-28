@@ -186,6 +186,7 @@ tr.disc td{color:#15803d;font-weight:700;}
     <a class="vbtn" href="{{ url_for('pos_cierre') }}"><span>🔒</span>Cierre de caja</a>
     <a class="vbtn" href="{{ url_for('pos_orders') }}"><span>📦</span>Pedidos{% if orders_pending %} ({{ orders_pending }}){% endif %}</a>
     {% if manager %}
+    <a class="vbtn" href="{{ url_for('pos_apps') }}"><span>🛵</span>PedidosYa</a>
     <a class="vbtn" href="{{ url_for('pos_products') }}"><span>🏷️</span>Productos y precios</a>
     <a class="vbtn" href="{{ url_for('pos_labels') }}"><span>🖨️</span>Etiquetas</a>
     <a class="vbtn" href="{{ url_for('pos_stock') }}"><span>🥖</span>Producción</a>

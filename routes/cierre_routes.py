@@ -49,10 +49,11 @@ CIERRE_HTML = """
 <h2>🔒 Cierre de caja · Turno {{ turn_name }} · {{ s.day.strftime('%d/%m/%Y') }}</h2>
 <div class="steps"><span class="{{ 'on' if mode == 'count' else '' }}">1. Contar y cargar</span>
   <span class="{{ 'on' if mode == 'compare' else '' }}">2. Comparar</span><span class="{{ 'on' if mode == 'done' else '' }}">3. Cerrado</span></div>
+{% if prueba %}<div class="box" style="border-color:#7c3aed;background:#f3efff;"><b>🧪 Modo prueba.</b> Este turno ya está cerrado. Podés hacer todo el cierre para ver cómo funciona, pero no se guarda nada.</div>{% endif %}
 {% if err %}<div class="box" style="border-color:#ffb866;background:#ffe6d6;"><b>Error:</b> {{ err }}</div>{% endif %}
 
 {% if mode == 'count' %}
-<form method="post" id="cf" autocomplete="off"><input type="hidden" name="action" value="compare">
+<form method="post" id="cf" autocomplete="off"><input type="hidden" name="action" value="compare">{% if prueba %}<input type="hidden" name="prueba" value="1">{% endif %}
   <div class="card"><div class="g2">
     <div><label>Quién cierra</label><select name="closer">{% for u in users %}<option {% if u == f.closer %}selected{% endif %}>{{ u }}</option>{% endfor %}</select>
       <div class="muted">Por defecto, quien más vendió en el turno.</div></div>
@@ -83,7 +84,7 @@ CIERRE_HTML = """
 </form>
 <script>
 const money=v=>'$ '+Math.round(v||0).toLocaleString('es-AR'); const n=s=>parseInt(String(s||'').replace(/\\D/g,''),10)||0;
-const KEY='cierre_{{ s.id }}';
+const KEY='cierre_{{ s.id }}{{ '_prueba' if prueba else '' }}';
 function calc(){ let t=0; document.querySelectorAll('[data-b]').forEach(i=>{ const v=n(i.value)*(+i.dataset.b); t+=v; document.getElementById('sb_'+i.dataset.b).textContent=v?money(v):''; });
   t+=n(document.getElementById('coins').value); document.getElementById('counted').textContent=money(t);
   document.getElementById('retiro').textContent=money(Math.max(0, t-n(document.getElementById('cash_final').value)));
@@ -115,14 +116,14 @@ document.getElementById('cf').addEventListener('input', calc); calc();
     <div><label>Se retira</label><div class="big">{{ money(retiro) }}</div></div></div>
     <div class="muted" style="margin-top:6px;">Al cerrar se guarda lo real. Lo de Ventas queda para comparar.</div></div>
   <button class="btn2 btnbig" name="action" value="back" formnovalidate>&larr; Volver a contar</button>
-  <button class="btn btnbig" name="action" value="close">🔒 Cerrar turno</button>
+  <button class="btn btnbig" name="action" value="close">{{ '🧪 Probar el cierre (no se guarda)' if prueba else '🔒 Cerrar turno' }}</button>
 </form>
 {% endif %}
 
 {% if mode == 'done' %}
-<div class="card" style="border-color:#86efac;background:#f0fdf4;"><h3>✔ Turno cerrado</h3>
+<div class="card" style="border-color:#86efac;background:#f0fdf4;"><h3>{{ '🧪 Así quedaría el cierre (prueba: no se guardó nada)' if prueba else '✔ Turno cerrado' }}</h3>
   <pre style="white-space:pre-wrap;font-family:inherit;font-size:15px;">{{ summary }}</pre>
-  <a class="btn btnbig" href="https://wa.me/?text={{ summary_q }}" target="_blank">Compartir por WhatsApp</a>
+  {% if not prueba %}<a class="btn btnbig" href="https://wa.me/?text={{ summary_q }}" target="_blank">Compartir por WhatsApp</a>{% endif %}
   <a class="btn2 btnbig" href="{{ url_for('caja_index', d=s.day.isoformat()) }}">Ir a Caja</a></div>
 {% endif %}
 </div></body></html>
@@ -134,6 +135,9 @@ NO_SHIFT_HTML = """
 <h2>🔒 Cierre de caja</h2>
 <div class="box" style="border-color:#e6b45b;background:#fff4d6;">No hay un turno abierto hoy. Primero abrí el turno en Caja, con la caja inicial.</div>
 <p>{% for t, name in turns %}<a class="btn" href="{{ url_for('open_shift', turn=t, d=today) }}">Abrir turno {{ name }}</a> {% endfor %}</p>
+{% if closed %}<h3>🧪 Probar el cierre sin guardar</h3>
+<div class="muted">Estos turnos ya están cerrados. Podés probar el cierre nuevo con ellos: no cambia ningún dato.</div>
+<p>{% for c in closed %}<a class="btn2" href="{{ url_for('shift_cierre', id=c.id, prueba=1) }}">Probar con el turno {{ c.name }}</a> {% endfor %}</p>{% endif %}
 </body></html>
 """
 
@@ -159,13 +163,25 @@ def register_cierre_routes(app, *, login_required, current_user, Shift, ShiftClo
             names.insert(0, first)
         return names
 
+    def _summary(s, closer, rows, reasons, egresos, retiro, cash_final):
+        icon = {"ok": "🟢", "warn": "🟡", "bad": "🔴"}
+        lines = [f"PORÁ · Cierre turno {TURN_NAMES.get(s.turn, s.turn)} {s.day.strftime('%d/%m')}", f"Cerró: {closer}", ""]
+        for r in rows:
+            if r["sold"] or r["real"]:
+                lines.append(f"{icon[r['level']]} {r['label']}: real {money(r['real'])} · dif. {money(r['diff'])}"
+                             + (f" ({reasons[r['key']]})" if reasons.get(r["key"]) else ""))
+        lines += ["", f"Egresos: {money(egresos)}", f"Retirado: {money(retiro)} · Queda en caja: {money(cash_final)}"]
+        return "\n".join(lines)
+
     @app.route("/ventas/cierre", endpoint="pos_cierre")
     @login_required
     def pos_cierre():
         today = local_today()
         open_rows = Shift.query.filter_by(day=today, status="OPEN").all()
         if not open_rows:
-            return render_template_string(NO_SHIFT_HTML, base_css=BASE_CSS, today=today.isoformat(),
+            closed = [{"id": x.id, "name": TURN_NAMES.get(x.turn, x.turn)}
+                      for x in Shift.query.filter_by(day=today, status="CLOSED").order_by(Shift.turn.desc()).all()]
+            return render_template_string(NO_SHIFT_HTML, base_css=BASE_CSS, today=today.isoformat(), closed=closed,
                                           turns=[(t, TURN_NAMES.get(t, t)) for t in ("MORNING", "AFTERNOON")])
         want = "MORNING" if local_now().hour < 14 else "AFTERNOON"
         s = next((x for x in open_rows if x.turn == want), open_rows[0])
@@ -182,7 +198,10 @@ def register_cierre_routes(app, *, login_required, current_user, Shift, ShiftClo
         ctx = dict(base_css=BASE_CSS, s=s, turn_name=TURN_NAMES.get(s.turn, s.turn), money=money, err=None,
                    expenses=expenses, egresos=egresos, bills=BILLS, green_pct=GREEN_PCT, yellow_pct=YELLOW_PCT,
                    green_abs=GREEN_ABS)
-        if s.status != "OPEN":
+        # Modo prueba: un turno ya cerrado se puede "cerrar" para ver cómo funciona, sin guardar nada.
+        prueba = s.status != "OPEN" and request.values.get("prueba") == "1"
+        ctx["prueba"] = prueba
+        if s.status != "OPEN" and not prueba:
             return redirect(url_for("shift", id=id, d=s.day.isoformat()))
         me = current_user()
         default_closer = sales["top_seller"] or (me.username if me else "")
@@ -213,6 +232,10 @@ def register_cierre_routes(app, *, login_required, current_user, Shift, ShiftClo
         # Cerrar: se guarda lo real, con los mismos campos que el cierre de siempre.
         closer = (form.get("closer") or default_closer)[:50]
         retiro = counted - cash_final
+        if prueba:
+            return render_template_string(CIERRE_HTML, mode="done", summary=_summary(s, closer, rows, reasons, egresos,
+                                                                                    retiro, cash_final),
+                                          summary_q="", **ctx)
         s.sales_cash = retiro
         s.sales_mp, s.sales_bna = real["MP"], real["BNA"]
         s.sales_pya, s.sales_rappi = real["PEDIDOSYA"], real["RAPPI"]
@@ -236,12 +259,5 @@ def register_cierre_routes(app, *, login_required, current_user, Shift, ShiftClo
                 caja_sync_day_callback(s.day)
             except Exception:  # noqa: BLE001
                 pass
-        icon = {"ok": "🟢", "warn": "🟡", "bad": "🔴"}
-        lines = [f"PORÁ · Cierre turno {TURN_NAMES.get(s.turn, s.turn)} {s.day.strftime('%d/%m')}", f"Cerró: {closer}", ""]
-        for r in rows:
-            if r["sold"] or r["real"]:
-                lines.append(f"{icon[r['level']]} {r['label']}: real {money(r['real'])} · dif. {money(r['diff'])}"
-                             + (f" ({reasons[r['key']]})" if reasons.get(r["key"]) else ""))
-        lines += ["", f"Egresos: {money(egresos)}", f"Retirado: {money(retiro)} · Queda en caja: {money(cash_final)}"]
-        summary = "\n".join(lines)
+        summary = _summary(s, closer, rows, reasons, egresos, retiro, cash_final)
         return render_template_string(CIERRE_HTML, mode="done", summary=summary, summary_q=quote(summary), **ctx)
