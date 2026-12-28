@@ -183,6 +183,7 @@ tr.disc td{color:#15803d;font-weight:700;}
     <h2>Ventas</h2><span class="vdate">{{ today_txt }}</span></div>
   <nav class="vnav">
     <a class="vbtn main" href="{{ url_for('pos_report') }}"><span>📊</span>Resumen del día</a>
+    <a class="vbtn" href="{{ url_for('pos_cierre') }}"><span>🔒</span>Cierre de caja</a>
     <a class="vbtn" href="{{ url_for('pos_orders') }}"><span>📦</span>Pedidos{% if orders_pending %} ({{ orders_pending }}){% endif %}</a>
     {% if manager %}
     <a class="vbtn" href="{{ url_for('pos_products') }}"><span>🏷️</span>Productos y precios</a>
