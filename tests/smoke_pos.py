@@ -248,6 +248,8 @@ with app.app_context():
 m = app.test_client()
 m.post("/m", data={"pin": "2468"})
 assert "Cargar producción" in m.get("/m/menu").get_data(as_text=True)
+pg = m.get("/m/stock").get_data(as_text=True)
+assert '<details class="acc"' in pg and "Congelados" in pg and '<select name="product_id"' not in pg, pg[:300]
 t = m.post("/m/stock", data={"product_id": ids[0], "qty": "2,5", "unit": "KG", "note": "mañana"}).get_data(as_text=True)
 assert "Guardado: Chipá clásico 2,5 kg" in t, t[-400:]
 t = c.get("/ventas/stock").get_data(as_text=True)
