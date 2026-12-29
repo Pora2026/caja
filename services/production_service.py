@@ -19,9 +19,19 @@ WASTE_CATEGORIES = (
     ("Chipá congelado", "Congelados", "❄️", "Chipá congelado "),
     ("Sin TACC", "Artículos Porá", "🧁", ""),
 )
-SUPPLY_UNITS = {"KG": "kg", "UNIT": "unidades", "LITRO": "litros"}
-DEFAULT_SUPPLIES = [("Queso", "KG"), ("Fécula de mandioca", "KG"), ("Manteca", "KG"),
-                    ("Huevos", "UNIT"), ("Leche", "LITRO")]
+SUPPLY_UNITS = {"KG": "kg", "UNIT": "unidades", "LITRO": "litros", "DOCENA": "docenas", "BOLSA": "bolsas",
+                "PAQUETE": "paquetes", "CAJA": "cajas", "FRASCO": "frascos", "BIDON": "bidones"}
+SUPPLY_CATEGORIES = [("Lácteos y huevos", "🥛"), ("Harinas y secos", "🌾"), ("Frutas y licuados", "🍓"),
+                     ("Budines y pastelería", "🧁"), ("Cafetería y bebidas", "☕"), ("Limpieza", "🧽"),
+                     ("Descartables", "🥤"), ("Otros", "📦")]
+SUPPLY_CAT_NAMES = [c for c, _ in SUPPLY_CATEGORIES]
+DEFAULT_SUPPLIES = [("Queso", "KG", "Lácteos y huevos"), ("Fécula de mandioca", "KG", "Harinas y secos"),
+                    ("Manteca", "KG", "Lácteos y huevos"), ("Huevos", "UNIT", "Lácteos y huevos"),
+                    ("Leche", "LITRO", "Lácteos y huevos")]
+# Descartables que se cuentan desde el primer día. Los chicos pueden sumar más desde el celular.
+DEFAULT_DISPOSABLES = [("Vasos de café", "UNIT"), ("Tapas de vaso de café", "UNIT"), ("Vasos de licuado", "UNIT"),
+                       ("Tapas de vaso de licuado", "UNIT"), ("Sorbetes", "PAQUETE"), ("Bolsas de papel madera", "UNIT"),
+                       ("Bolsas plásticas", "PAQUETE"), ("Separadores", "PAQUETE"), ("Servilletas", "PAQUETE")]
 _ready = {"ok": False}
 
 
@@ -30,10 +40,24 @@ def ensure_tables() -> None:
     if not _ready["ok"]:
         for model in (WasteEntry, Supply, SupplyCount):
             model.__table__.create(bind=db.engine, checkfirst=True)
+        # Columna nueva (la tabla ya existe en Render).
+        from sqlalchemy import inspect
+
+        if "category" not in {c["name"] for c in inspect(db.engine).get_columns("supply")}:
+            with db.engine.begin() as conn:
+                conn.exec_driver_sql("ALTER TABLE supply ADD COLUMN category VARCHAR(40)")
         if Supply.query.count() == 0:
-            for i, (name, unit) in enumerate(DEFAULT_SUPPLIES):
-                db.session.add(Supply(name=name, unit=unit, sort=i))
-            db.session.commit()
+            for i, (name, unit, cat) in enumerate(DEFAULT_SUPPLIES):
+                db.session.add(Supply(name=name, unit=unit, category=cat, sort=i))
+        known = {n: c for n, _, c in DEFAULT_SUPPLIES}
+        for s in Supply.query.filter(Supply.category.is_(None)).all():
+            s.category = known.get(s.name, "Otros")
+        if not Supply.query.filter_by(category="Descartables").first():
+            base = Supply.query.count()
+            for i, (name, unit) in enumerate(DEFAULT_DISPOSABLES):
+                if not Supply.query.filter_by(name=name).first():
+                    db.session.add(Supply(name=name, unit=unit, category="Descartables", sort=base + i))
+        db.session.commit()
         _ready["ok"] = True
 
 
@@ -114,6 +138,43 @@ def save_count(user, values: dict, today: date) -> int:
         raise ValueError("Cargá al menos un insumo.")
     db.session.commit()
     return saved
+
+
+def add_supply(name: str, unit: str, category: str) -> Supply:
+    """Insumo o descartable nuevo, cargado por cualquiera desde el celular o la PC."""
+    ensure_tables()
+    name = " ".join((name or "").split())[:80]
+    if len(name) < 2:
+        raise ValueError("Escribí el nombre.")
+    if unit not in SUPPLY_UNITS:
+        raise ValueError("Elegí la unidad.")
+    if category not in SUPPLY_CAT_NAMES:
+        raise ValueError("Elegí la categoría.")
+    old = Supply.query.filter(db.func.lower(Supply.name) == name.lower()).first()
+    if old is not None:
+        if old.is_active:
+            raise ValueError(f"{old.name} ya está en la lista.")
+        old.is_active, old.unit, old.category = True, unit, category
+        db.session.commit()
+        return old
+    s = Supply(name=name[:1].upper() + name[1:], unit=unit, category=category, sort=Supply.query.count())
+    db.session.add(s)
+    db.session.commit()
+    return s
+
+
+def supply_groups(active_only: bool = True) -> list[dict]:
+    ensure_tables()
+    q = Supply.query
+    if active_only:
+        q = q.filter_by(is_active=True)
+    items = q.order_by(Supply.sort.asc(), Supply.name.asc()).all()
+    out = []
+    for cat, emoji in SUPPLY_CATEGORIES:
+        rows = [s for s in items if (s.category or "Otros") == cat]
+        if rows:
+            out.append({"name": cat, "emoji": emoji, "items": rows})
+    return out
 
 
 def unit_txt(qty: float, unit: str) -> str:

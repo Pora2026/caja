@@ -30,7 +30,8 @@ class Supply(db.Model):
 
     id = db.Column(db.Integer, primary_key=True)
     name = db.Column(db.String(80), nullable=False, unique=True)
-    unit = db.Column(db.String(8), nullable=False, default="KG")  # KG / UNIT / LITRO
+    unit = db.Column(db.String(8), nullable=False, default="KG")  # KG / UNIT / LITRO / BOLSA / PAQUETE ...
+    category = db.Column(db.String(40))  # ver SUPPLY_CATEGORIES; Descartables va aparte
     sort = db.Column(db.Integer, nullable=False, default=0)
     is_active = db.Column(db.Boolean, nullable=False, default=True)
 

@@ -34,7 +34,7 @@ with m.session_transaction() as s:
     s[A.MOBILE_SESSION_KEY] = aid
 t = m.get("/m/menu").get_data(as_text=True)
 for txt in ("t-inicio", "t-produccion", "t-yo", "t-super", "Merma de hoy", "sin merma: cargá solo si hubo", "Conteo semanal",
-            "faltan 5 insumo(s)", "queso, fécula de mandioca, manteca"):
+            "faltan 14 insumo(s)", "queso, fécula de mandioca, manteca"):
     assert txt in t, txt
 
 # Merma
@@ -59,11 +59,11 @@ with app.app_context():
     from models.production import Supply
     sids = [s.id for s in Supply.query.order_by(Supply.sort).all()]
 t = m.post("/m/conteo", data={f"s_{sids[0]}": "12,5", f"s_{sids[1]}": "30"}).get_data(as_text=True)
-assert "Guardado: 2 insumo(s)" in t and "contado: 12,5 kg" in t, t[:600]
+assert "Guardado: 2 cosa(s)" in t and "contado: 12,5 kg" in t, t[:600]
 t = m.post("/m/conteo", data={f"s_{sids[0]}": "11"}).get_data(as_text=True)
 assert "contado: 11 kg" in t
 t = m.get("/m/menu").get_data(as_text=True)
-assert "faltan 3 insumo(s)" in t and "1 carga(s)" in t
+assert "faltan 12 insumo(s)" in t and "1 carga(s)" in t
 
 # PC
 t = pc.get("/ventas/merma").get_data(as_text=True)
@@ -73,6 +73,28 @@ assert "11 kg" in t and "Fécula de mandioca" in t
 t = pc.post("/ventas/conteo", data={"action": "supplies", "name_new": "Aceite", "unit_new": "LITRO",
                                     **{f"act_{i}": "1" for i in sids}}).get_data(as_text=True)
 assert "Lista guardada" in t and "Aceite" in t
+with app.app_context():
+    assert Supply.query.filter_by(name="Queso").first().category == "Lácteos y huevos"
+    assert Supply.query.filter_by(category="Descartables").count() >= 5
+# El celular agrupa por categoría y deja agregar insumos y descartables
+t = m.get("/m/conteo").get_data(as_text=True)
+assert "🥤 Descartables" in t and "Vasos de café" in t and "Agregar algo que falta" in t
+t = m.post("/m/conteo", data={"action": "add", "name": "frutillas", "category": "Frutas y licuados", "unit": "KG"}).get_data(as_text=True)
+assert "Agregado: Frutillas (Frutas y licuados)" in t and "🍓 Frutas y licuados" in t, t[-800:]
+assert "ya está en la lista" in m.post("/m/conteo", data={"action": "add", "name": "Frutillas", "category": "Otros", "unit": "KG"}).get_data(as_text=True)
+with app.app_context():
+    fid = Supply.query.filter_by(name="Frutillas").first().id
+t = m.post("/m/conteo", data={"action": "count", f"s_{fid}": "3"}).get_data(as_text=True)
+assert "Guardado: 1 cosa(s)" in t
+# Stock del día: producido - vendido
+with app.app_context():
+    from models.pos import PosProduct
+    cl = PosProduct.query.filter_by(code=301).first().id
+m.post("/m/stock", data={"product_id": cl, "qty": "2", "unit": "KG"})
+pc.post("/ventas/api/venta", json={"channel": "LOCAL", "payment": "EFECTIVO", "items": [{"product_id": cl, "weight_g": 500}]})
+t = pc.get("/ventas/stock").get_data(as_text=True)
+assert "Stock del día" in t and "<b>1,1 kg</b>" in t, t[t.find("Stock del"):t.find("Stock del") + 1500]
+assert "Lo que queda hoy" in m.get("/m/stock").get_data(as_text=True)
 assert "Merma" in pc.get("/ventas").get_data(as_text=True)
 
 # Colaborador: sin Producción si el admin cierra Ventas y Stock

@@ -12,8 +12,11 @@ from services.pos_service import STOCK_UNITS, can_use_pos
 from services.production_service import (
     PLACES,
     REASONS,
+    SUPPLY_CATEGORIES,
     SUPPLY_UNITS,
+    add_supply,
     add_waste,
+    supply_groups,
     ensure_tables,
     save_count,
     unit_txt,
@@ -104,19 +107,34 @@ M_COUNT_HTML = """
 {{ mobile_css|safe }}{{ extra_css|safe }}</head>
 <body><div class="wrap"><div class="card">
   <div style="margin-bottom:12px;"><a class="btn2" href="{{ url_for('m_menu') }}#produccion">&larr; Volver</a></div>
-  <div class="title">Conteo de stock</div>
-  <div class="sub">Semana del {{ week_txt }}. Contá lo que hay y anotalo.</div>
+  <div class="title">📦 Conteo de stock</div>
+  <div class="sub">Semana del {{ week_txt }}. Contá lo que hay de insumos y descartables.</div>
   {% if msg %}<div class="ok">{{ msg }}</div>{% endif %}
   {% if err %}<div class="err">{{ err }}</div>{% endif %}
-  <form method="post" autocomplete="off">
-    {% for s in rows %}
-      <div class="cnt"><div><b>{{ s.name }}</b><small>{% if s.done %}✔ contado: {{ s.done }}{% else %}falta contar{% endif %}</small></div>
-      <div><input name="s_{{ s.id }}" inputmode="decimal" placeholder="{{ s.unit }}"></div></div>
+  <form method="post" autocomplete="off"><input type="hidden" name="action" value="count">
+    {% for g in groups %}
+      <details class="acc" {% if open_cat == g.name or (not open_cat and loop.first) %}open{% endif %}>
+        <summary><span>{{ g.emoji }} {{ g.name }}</span><small>{{ g.done }}/{{ g.rows|length }}</small></summary>
+        <div style="padding:0 12px 10px;">{% for s in g.rows %}
+          <div class="cnt"><div><b>{{ s.name }}</b><small>{% if s.done %}✔ contado: {{ s.done }}{% else %}falta contar{% endif %}</small></div>
+          <div><input name="s_{{ s.id }}" inputmode="decimal" placeholder="{{ s.unit }}"></div></div>{% endfor %}</div>
+      </details>
     {% endfor %}
-    {% if not rows %}<div class="muted">No hay insumos en la lista. El admin los carga desde la PC.</div>{% endif %}
+    {% if not groups %}<div class="muted">No hay nada en la lista. Agregalo abajo.</div>{% endif %}
     <div class="muted" style="margin-top:8px;">Dejá vacío lo que no contaste. Si lo cargás de nuevo, reemplaza el de esta semana.</div>
     <button class="btn" type="submit" style="margin-top:12px;">Guardar conteo</button>
   </form>
+  <details class="acc" style="margin-top:18px;" {% if add_open %}open{% endif %}>
+    <summary><span>➕ Agregar algo que falta</span></summary>
+    <form method="post" class="grid" autocomplete="off" style="padding:0 12px 12px;"><input type="hidden" name="action" value="add">
+      <label>Qué es</label><input name="name" maxlength="80" required placeholder="Ej.: Frutillas, Vasos de 300 cc">
+      <label>Categoría</label>
+      <div class="chips">{% for c, e in cats %}<label><input type="radio" name="category" value="{{ c }}" required {% if c == open_cat %}checked{% endif %}>{{ e }} {{ c }}</label>{% endfor %}</div>
+      <label>Se cuenta en</label>
+      <div class="chips">{% for k, v in units.items() %}<label><input type="radio" name="unit" value="{{ k }}" required {% if k == 'UNIT' %}checked{% endif %}>{{ v }}</label>{% endfor %}</div>
+      <button class="btn" type="submit" style="margin-top:10px;">Agregar a la lista</button>
+    </form>
+  </details>
 </div></div>
 </body></html>
 """
@@ -154,17 +172,19 @@ COUNT_HTML = """
 <h2>Conteo de stock</h2>
 <form method="get" style="margin-bottom:10px;">Semana del <input type="date" name="w" value="{{ week }}"> <button class="btn">Ver</button></form>
 <table class="t"><tr><th>Insumo</th><th>Esta semana</th><th>Semana anterior</th><th>Diferencia</th><th>Contó</th></tr>
-{% for r in rows %}<tr><td>{{ r.name }}</td><td><b>{{ r.now or '—' }}</b></td><td>{{ r.prev or '—' }}</td><td>{{ r.diff }}</td><td>{{ r.who }}</td></tr>{% endfor %}
+{% for r in rows %}{% if loop.first or r.cat != rows[loop.index0 - 1].cat %}<tr><td colspan="5" style="background:#f6f3ff;"><b>{{ r.cat }}</b></td></tr>{% endif %}<tr><td>{{ r.name }}</td><td><b>{{ r.now or '—' }}</b></td><td>{{ r.prev or '—' }}</td><td>{{ r.diff }}</td><td>{{ r.who }}</td></tr>{% endfor %}
 </table>
 <h3>Insumos de la lista</h3>
 <div class="muted">Estos son los que ven los chicos en el celular. Destildá para sacar uno sin perder lo contado.</div>
 <form method="post">
 <input type="hidden" name="action" value="supplies">
-<table class="t"><tr><th>Orden</th><th>Nombre</th><th>Unidad</th><th>Activo</th></tr>
+<table class="t"><tr><th>Orden</th><th>Nombre</th><th>Categoría</th><th>Unidad</th><th>Activo</th></tr>
 {% for s in supplies %}<tr><td><input name="sort_{{ s.id }}" value="{{ s.sort }}" size="3"></td><td><input name="name_{{ s.id }}" value="{{ s.name }}"></td>
+<td><select name="cat_{{ s.id }}">{% for c, e in cats %}<option {% if c == (s.category or 'Otros') %}selected{% endif %}>{{ c }}</option>{% endfor %}</select></td>
 <td><select name="unit_{{ s.id }}">{% for k, v in units.items() %}<option value="{{ k }}" {% if k == s.unit %}selected{% endif %}>{{ v }}</option>{% endfor %}</select></td>
 <td><input type="checkbox" name="act_{{ s.id }}" value="1" {% if s.is_active %}checked{% endif %}></td></tr>{% endfor %}
 <tr><td><input name="sort_new" size="3" placeholder="{{ supplies|length }}"></td><td><input name="name_new" placeholder="Nuevo insumo"></td>
+<td><select name="cat_new">{% for c, e in cats %}<option>{{ c }}</option>{% endfor %}</select></td>
 <td><select name="unit_new">{% for k, v in units.items() %}<option value="{{ k }}">{{ v }}</option>{% endfor %}</select></td><td></td></tr>
 </table>
 <button class="btn" style="margin-top:8px;">Guardar lista</button>
@@ -216,21 +236,34 @@ def register_production_mobile_routes(app, *, mobile_login_required, mobile_curr
         today = local_today()
         week = week_start(today)
         msg = err = None
-        if request.method == "POST":
+        open_cat, add_open = None, False
+        if request.method == "POST" and request.form.get("action") == "add":
+            try:
+                s = add_supply(request.form.get("name"), request.form.get("unit"), request.form.get("category"))
+                msg = f"Agregado: {s.name} ({s.category}). Ya lo podés contar."
+                open_cat = s.category
+            except ValueError as ex:
+                db.session.rollback()
+                err, add_open = str(ex), True
+        elif request.method == "POST":
             values = {}
             for k, v in request.form.items():
                 if k.startswith("s_") and k[2:].isdigit():
                     values[int(k[2:])] = v
             try:
                 n = save_count(u, values, today)
-                msg = f"Guardado: {n} insumo(s)."
+                msg = f"Guardado: {n} cosa(s) contada(s)."
             except ValueError as ex:
                 db.session.rollback()
                 err = str(ex)
         done = {c.supply_id: unit_txt(c.qty, c.unit) for c in SupplyCount.query.filter_by(week=week).all()}
-        rows = [{"id": s.id, "name": s.name, "unit": SUPPLY_UNITS.get(s.unit, s.unit), "done": done.get(s.id)}
-                for s in Supply.query.filter_by(is_active=True).order_by(Supply.sort.asc(), Supply.name.asc()).all()]
-        return render_template_string(M_COUNT_HTML, mobile_css=MOBILE_BASE_CSS, extra_css=M_EXTRA_CSS, rows=rows,
+        groups = []
+        for g in supply_groups():
+            rows = [{"id": s.id, "name": s.name, "unit": SUPPLY_UNITS.get(s.unit, s.unit), "done": done.get(s.id)}
+                    for s in g["items"]]
+            groups.append({"name": g["name"], "emoji": g["emoji"], "rows": rows, "done": sum(1 for r in rows if r["done"])})
+        return render_template_string(M_COUNT_HTML, mobile_css=MOBILE_BASE_CSS, extra_css=M_EXTRA_CSS, groups=groups,
+                                      cats=SUPPLY_CATEGORIES, units=SUPPLY_UNITS, open_cat=open_cat, add_open=add_open,
                                       msg=msg, err=err, week_txt=week.strftime("%d/%m"))
 
 
@@ -285,11 +318,16 @@ def register_production_routes(app, *, login_required, current_user, BASE_CSS):
                 if sort.isdigit():
                     s.sort = int(sort)
                 s.is_active = request.form.get(f"act_{s.id}") == "1"
+                cat = request.form.get(f"cat_{s.id}")
+                if cat in dict(SUPPLY_CATEGORIES):
+                    s.category = cat
             new = (request.form.get("name_new") or "").strip()[:80]
             if new and not Supply.query.filter_by(name=new).first():
                 sort = (request.form.get("sort_new") or "").strip()
                 unit = request.form.get("unit_new")
+                cat = request.form.get("cat_new")
                 db.session.add(Supply(name=new, unit=unit if unit in SUPPLY_UNITS else "KG",
+                                      category=cat if cat in dict(SUPPLY_CATEGORIES) else "Otros",
                                       sort=int(sort) if sort.isdigit() else Supply.query.count()))
             try:
                 db.session.commit()
@@ -303,7 +341,8 @@ def register_production_routes(app, *, login_required, current_user, BASE_CSS):
             week = week_start(local_today())
         now = {c.supply_id: c for c in SupplyCount.query.filter_by(week=week).all()}
         prev = {c.supply_id: c for c in SupplyCount.query.filter_by(week=week - timedelta(days=7)).all()}
-        supplies = Supply.query.order_by(Supply.sort.asc(), Supply.name.asc()).all()
+        order = {c: i for i, (c, _) in enumerate(SUPPLY_CATEGORIES)}
+        supplies = sorted(Supply.query.all(), key=lambda s: (order.get(s.category or "Otros", 99), s.sort, s.name))
         rows = []
         for s in supplies:
             a, b = now.get(s.id), prev.get(s.id)
@@ -311,8 +350,8 @@ def register_production_routes(app, *, login_required, current_user, BASE_CSS):
             if a and b:
                 d = a.qty - b.qty
                 diff = ("+" if d > 0 else "") + _num(d) if d else "0"
-            rows.append({"name": s.name, "now": unit_txt(a.qty, a.unit) if a else "",
+            rows.append({"cat": s.category or "Otros", "name": s.name, "now": unit_txt(a.qty, a.unit) if a else "",
                          "prev": unit_txt(b.qty, b.unit) if b else "", "diff": diff,
                          "who": (f"{a.employee} {a.day.strftime('%d/%m')}" if a else "")})
         return render_template_string(COUNT_HTML, base_css=BASE_CSS, week=week.isoformat(), rows=rows,
-                                      supplies=supplies, units=SUPPLY_UNITS, msg=msg)
+                                      supplies=supplies, units=SUPPLY_UNITS, cats=SUPPLY_CATEGORIES, msg=msg)

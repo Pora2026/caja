@@ -10,6 +10,7 @@ from flask import Response, jsonify, redirect, render_template_string, request, 
 from extensions import db
 from models.pos import PosCategory, PosProduct, PosSale, PosSaleItem, StockEntry
 from services.attendance_quick_service import local_today
+from services.product_stock_service import day_stock, qty_base
 from services.pos_service import (
     RATE_LABELS,
     get_rates,
@@ -876,12 +877,16 @@ STOCK_HTML = """
 <style>.t{border-collapse:collapse;font-size:14px;} .t td,.t th{padding:5px 10px;border-bottom:1px solid #eee;text-align:left;}</style></head>
 <body>
 <a href="{{ url_for('pos_index') }}">&larr; Volver a Ventas</a>
-<h2>Producción del {{ day_txt }}</h2>
+<h2>Producción y stock del {{ day_txt }}</h2>
 <form method="get" style="margin-bottom:10px;">Día <input type="date" name="d" value="{{ day }}"> <button class="btn">Ver</button></form>
 <div class="muted">La cargan los chicos desde el celular, en PORA Mobile &rarr; "Cargar producción".</div>
-<h3>Total del día</h3>
-<table class="t">{% for r in totals %}<tr><td>{{ r.what }}</td><td><b>{{ r.qty }}</b></td></tr>{% endfor %}
-{% if not totals %}<tr><td class="muted">Sin producción cargada.</td></tr>{% endif %}</table>
+<h3>Stock del día</h3>
+<div class="muted">Queda = producido − vendido − merma − consumo interno. En rojo: se vendió más de lo cargado (falta cargar producción).</div>
+<table class="t"><tr><th>Producto</th><th>Producido</th><th>Vendido</th><th>Merma</th><th>Consumo interno</th><th>Queda</th></tr>
+{% for r in stock %}{% if loop.first or r.category != stock[loop.index0 - 1].category %}<tr><td colspan="6" style="background:#f6f3ff;"><b>{{ r.category }}</b></td></tr>{% endif %}
+<tr><td>{{ r.name }}</td><td>{{ q(r.made, r.base) }}</td><td>{{ q(r.sold, r.base) }}</td><td>{{ q(r.waste, r.base) }}</td>
+<td>{{ q(r.internal, r.base) }}</td><td style="{{ 'color:#b42318;' if r.neg else '' }}"><b>{{ q(r.left, r.base) }}</b>{% if r.skipped %} <small class="muted">({{ r.skipped }} carga(s) en otra unidad)</small>{% endif %}</td></tr>{% endfor %}
+{% if not stock %}<tr><td colspan="6" class="muted">Sin producción ni ventas de productos propios.</td></tr>{% endif %}</table>
 <h3>Detalle</h3>
 <table class="t"><tr><th>Hora</th><th>Quién</th><th>Producto</th><th>Cantidad</th><th>Nota</th><th></th></tr>
 {% for e in entries %}<tr><td>{{ e.time }}</td><td>{{ e.who }}</td><td>{{ e.what }}</td><td>{{ e.qty }}</td><td>{{ e.note }}</td>
@@ -953,7 +958,11 @@ M_STOCK_HTML = """
     <input name="note" maxlength="150" placeholder="Ej.: tanda de la mañana">
     <button class="btn" type="submit" style="margin-top:12px;">Guardar</button>
   </form>
-  <h3 style="margin-top:22px;">Hoy</h3>
+  {% if stock %}<h3 style="margin-top:22px;">Lo que queda hoy</h3>
+  <div class="muted">Producido menos vendido y merma.</div>
+  {% for r in stock %}<div class="kv"><span>{{ r.name }}<br><small style="color:rgba(255,255,255,.5);">hecho {{ q(r.made, r.base) }} · vendido {{ q(r.sold + r.internal, r.base) }}{% if r.waste %} · merma {{ q(r.waste, r.base) }}{% endif %}</small></span>
+    <b style="{{ 'color:#ff8f8f;' if r.neg else '' }}">{{ q(r.left, r.base) }}</b></div>{% endfor %}{% endif %}
+  <h3 style="margin-top:22px;">Cargas de hoy</h3>
   {% for r in today_rows %}<div class="kv"><span>{{ r.time }} · {{ r.who }} · {{ r.what }}</span><b>{{ r.qty }}</b></div>{% endfor %}
   {% if not today_rows %}<div class="muted">Todavía no se cargó nada hoy.</div>{% endif %}
 </div></div>
@@ -995,7 +1004,7 @@ def register_pos_mobile_routes(app, *, mobile_login_required, mobile_current_use
         rows = StockEntry.query.filter_by(day=today).order_by(StockEntry.created_at.desc()).limit(30).all()
         return render_template_string(
             M_STOCK_HTML, mobile_css=MOBILE_BASE_CSS, extra_css=M_EXTRA_CSS, pgroups=_production_groups(),
-            units=STOCK_UNITS, msg=msg, err=err,
+            units=STOCK_UNITS, msg=msg, err=err, stock=day_stock(today), q=qty_base,
             today_rows=[{"time": r.created_at.strftime("%H:%M"), "who": r.employee, "what": r.product_name,
                          "qty": qty_txt(r.qty, r.unit)} for r in rows])
 
@@ -1394,7 +1403,8 @@ def register_pos_routes(app, *, login_required, current_user, BASE_CSS, attendan
                                       entries=[{"id": e.id, "time": e.created_at.strftime("%H:%M"), "who": e.employee,
                                                 "what": e.product_name, "qty": qty_txt(e.qty, e.unit), "note": e.note or ""}
                                                for e in entries],
-                                      totals=[{"what": k[0], "qty": qty_txt(v, k[1])} for k, v in sorted(totals.items())])
+                                      totals=[{"what": k[0], "qty": qty_txt(v, k[1])} for k, v in sorted(totals.items())],
+                                      stock=day_stock(day), q=qty_base)
 
     @app.route("/ventas/etiquetas", endpoint="pos_labels")
     @login_required
