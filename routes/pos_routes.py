@@ -918,32 +918,37 @@ M_STOCK_HTML = """
 <!doctype html>
 <html lang="es">
 <head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Producción</title>
-{{ mobile_css|safe }}
+{{ mobile_css|safe }}{{ extra_css|safe }}
 <style>
-  select{width:100%;padding:14px;border-radius:16px;border:1px solid rgba(255,255,255,.14);background:#101018;color:#fff;font-size:16px;}
+  .acc summary .em{font-size:22px;margin-right:8px;}
+  .acc{border-left:5px solid var(--k);}
+  .pgrid label:has(input:checked){background:var(--k);border-color:var(--k);}
+  .picked.on{background:rgba(217,130,43,.18);}
+  .qq{display:flex;flex-wrap:wrap;gap:6px;margin-top:6px;}
+  .qq button{flex:1;min-width:58px;padding:10px 6px;border-radius:12px;border:1px solid rgba(255,255,255,.2);background:#181824;color:#fff;font-size:15px;font-weight:700;}
+  .qty-big{font-size:22px !important;font-weight:800;text-align:center;}
   .kv{display:flex;justify-content:space-between;gap:10px;padding:8px 0;border-bottom:1px solid rgba(255,255,255,.08);font-size:14px;}
-  .units{display:flex;gap:8px;} .units label{flex:1;margin:0;text-align:center;padding:10px;border:1px solid rgba(255,255,255,.2);border-radius:12px;font-size:14px;color:#fff;}
-  .units input{width:auto;margin-right:6px;}
 </style></head>
 <body><div class="wrap"><div class="card">
-  <div style="margin-bottom:12px;"><a class="btn2" href="{{ url_for('m_menu') }}">&larr; Volver</a></div>
-  <div class="title">Cargar producción</div>
+  <div style="margin-bottom:12px;"><a class="btn2" href="{{ url_for('m_menu') }}#produccion">&larr; Volver</a></div>
+  <div class="title">🥖 Cargar producción</div>
   <div class="sub">Lo que vas haciendo: kilos, unidades o docenas.</div>
   {% if msg %}<div class="ok">{{ msg }}</div>{% endif %}
   {% if err %}<div class="err">{{ err }}</div>{% endif %}
   <form method="post" class="grid" autocomplete="off">
     <label>Producto</label>
-    <select name="product_id" id="prod" required>
-      <option value="">Elegí...</option>
-      {% for cat, items in groups %}<optgroup label="{{ cat }}">
-        {% for p in items %}<option value="{{ p.id }}" data-u="{{ p.stock_unit }}">{{ p.name }}</option>{% endfor %}
-      </optgroup>{% endfor %}
-    </select>
+    <div class="picked" id="picked">Tocá una categoría y elegí el producto</div>
+    {% for g in pgroups %}
+      <details class="acc" style="--k:{{ g.color }}" {% if loop.first %}open{% endif %}>
+        <summary><span><span class="em">{{ g.emoji }}</span>{{ g.name }}</span><small>{{ g.prods|length }}</small></summary>
+        <div class="pgrid">{% for p in g.prods %}<label><input type="radio" name="product_id" value="{{ p.id }}" data-u="{{ p.unit }}" data-n="{{ g.name }} · {{ p.short }}" required><span>{{ p.short }}</span></label>{% endfor %}</div>
+      </details>
+    {% endfor %}
+    {% if not pgroups %}<div class="muted">No hay productos para cargar. El admin los marca en Productos y precios.</div>{% endif %}
     <label>Cantidad</label>
-    <input name="qty" inputmode="decimal" required placeholder="Ej.: 2,5">
-    <div class="units">
-      {% for k, v in units.items() %}<label><input type="radio" name="unit" value="{{ k }}" {% if k == 'UNIT' %}checked{% endif %}>{{ v }}</label>{% endfor %}
-    </div>
+    <input name="qty" id="qty" class="qty-big" inputmode="decimal" required placeholder="0">
+    <div class="qq" id="qq"></div>
+    <div class="chips">{% for k, v in units.items() %}<label><input type="radio" name="unit" value="{{ k }}" {% if k == 'UNIT' %}checked{% endif %}>{{ v }}</label>{% endfor %}</div>
     <label>Nota (opcional)</label>
     <input name="note" maxlength="150" placeholder="Ej.: tanda de la mañana">
     <button class="btn" type="submit" style="margin-top:12px;">Guardar</button>
@@ -953,8 +958,15 @@ M_STOCK_HTML = """
   {% if not today_rows %}<div class="muted">Todavía no se cargó nada hoy.</div>{% endif %}
 </div></div>
 <script>
-document.getElementById('prod').onchange=function(){ var o=this.selectedOptions[0]; if(!o||!o.dataset.u) return;
-  var r=document.querySelector('input[name=unit][value='+o.dataset.u+']'); if(r) r.checked=true; };
+var Q={KG:['0,5','1','2','5'],UNIT:['1','6','12','24'],DOCENA:['1','2','3','6']};
+function quick(){ var u=(document.querySelector('input[name=unit]:checked')||{}).value||'UNIT', b=document.getElementById('qq');
+  b.innerHTML=(Q[u]||[]).map(function(v){return '<button type="button" data-v="'+v+'">'+v+'</button>';}).join(''); }
+document.getElementById('qq').onclick=function(e){ var v=e.target.dataset&&e.target.dataset.v; if(v) document.getElementById('qty').value=v; };
+document.querySelectorAll('input[name=unit]').forEach(function(r){ r.onchange=quick; });
+document.querySelectorAll('input[name=product_id]').forEach(function(i){ i.onchange=function(){
+  var r=document.querySelector('input[name=unit][value='+i.dataset.u+']'); if(r) r.checked=true; quick();
+  var p=document.getElementById('picked'); p.textContent='✔ '+i.dataset.n; p.classList.add('on'); }; });
+quick();
 </script>
 </body></html>
 """
@@ -978,16 +990,46 @@ def register_pos_mobile_routes(app, *, mobile_login_required, mobile_current_use
             except ValueError as ex:
                 db.session.rollback()
                 err = str(ex)
-        products = (PosProduct.query.filter_by(is_active=True, in_stock=True)
-                    .order_by(PosProduct.code.asc()).all())
-        groups = {}
-        for p in products:
-            groups.setdefault(p.category, []).append(p)
+        from routes.production_routes import M_EXTRA_CSS
+
         rows = StockEntry.query.filter_by(day=today).order_by(StockEntry.created_at.desc()).limit(30).all()
         return render_template_string(
-            M_STOCK_HTML, mobile_css=MOBILE_BASE_CSS, groups=list(groups.items()), units=STOCK_UNITS, msg=msg, err=err,
+            M_STOCK_HTML, mobile_css=MOBILE_BASE_CSS, extra_css=M_EXTRA_CSS, pgroups=_production_groups(),
+            units=STOCK_UNITS, msg=msg, err=err,
             today_rows=[{"time": r.created_at.strftime("%H:%M"), "who": r.employee, "what": r.product_name,
                          "qty": qty_txt(r.qty, r.unit)} for r in rows])
+
+
+def _production_groups() -> list[dict]:
+    """Productos que se producen, agrupados como en la pantalla de Ventas (mismo orden, emoji y color)."""
+    ensure_categories()
+    products = PosProduct.query.filter_by(is_active=True, in_stock=True).order_by(PosProduct.code.asc()).all()
+    by_cat = {}
+    for p in products:
+        by_cat.setdefault(p.category, []).append(p)
+    used, out = set(), []
+    prefixes = ("Chipá congelado ", "Chipá ", "Cookie sin TACC ", "Cookie ")
+    for c in PosCategory.query.filter_by(is_active=True).order_by(PosCategory.sort.asc(), PosCategory.id.asc()).all():
+        items = []
+        for m in members_of(c):
+            used.add(m)
+            items += by_cat.get(m, [])
+        if items:
+            out.append({"name": c.name, "emoji": c.emoji or "📦", "color": c.color or "#5a2ca0", "prods": [_prod_btn(p, prefixes) for p in items]})
+    rest = [p for p in products if p.category not in used]
+    if rest:
+        out.append({"name": "Otros", "emoji": "📦", "color": "#6b7280", "prods": [_prod_btn(p, prefixes) for p in rest]})
+    return out
+
+
+def _prod_btn(p, prefixes) -> dict:
+    short = p.name
+    for pre in prefixes:
+        if short.lower().startswith(pre.lower()) and len(short) > len(pre):
+            short = short[len(pre):]
+            break
+    short = short.strip().rstrip(".")
+    return {"id": p.id, "short": short[:1].upper() + short[1:], "unit": p.stock_unit if p.stock_unit in STOCK_UNITS else "UNIT"}
 
 
 def _hhmm(dt):
