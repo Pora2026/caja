@@ -56,6 +56,7 @@ from routes.apps_routes import register_apps_routes
 from routes.orders_routes import register_orders_routes
 from routes.pos_routes import register_pos_mobile_routes, register_pos_routes
 from routes.production_routes import register_production_mobile_routes, register_production_routes
+from routes.recipe_routes import register_recipe_routes
 from services.roles import register_role_context
 from routes.caja_routes import register_caja_routes
 from routes.wholesale_routes import register_wholesale_routes
@@ -1325,6 +1326,7 @@ register_pos_routes(app, login_required=login_required, current_user=current_use
 register_pos_mobile_routes(app, mobile_login_required=mobile_login_required, mobile_current_user=mobile_current_user,
                            MOBILE_BASE_CSS=MOBILE_BASE_CSS)
 register_production_routes(app, login_required=login_required, current_user=current_user, BASE_CSS=BASE_CSS)
+register_recipe_routes(app, login_required=login_required, current_user=current_user, BASE_CSS=BASE_CSS)
 register_orders_routes(app, login_required=login_required, current_user=current_user, BASE_CSS=BASE_CSS)
 register_apps_routes(app, login_required=login_required, current_user=current_user, BASE_CSS=BASE_CSS)
 register_production_mobile_routes(app, mobile_login_required=mobile_login_required, mobile_current_user=mobile_current_user,

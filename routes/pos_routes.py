@@ -878,14 +878,15 @@ STOCK_HTML = """
 <body>
 <a href="{{ url_for('pos_index') }}">&larr; Volver a Ventas</a>
 <h2>Producción y stock del {{ day_txt }}</h2>
+<p><a class="btn" href="{{ url_for('pos_recipes') }}">🧮 Calculadora de productos</a></p>
 <form method="get" style="margin-bottom:10px;">Día <input type="date" name="d" value="{{ day }}"> <button class="btn">Ver</button></form>
 <div class="muted">La cargan los chicos desde el celular, en PORA Mobile &rarr; "Cargar producción".</div>
 <h3>Stock del día</h3>
-<div class="muted">Queda = producido − vendido − merma − consumo interno. En rojo: se vendió más de lo cargado (falta cargar producción).</div>
+<div class="muted">Queda = producido − vendido − merma − consumo interno.</div>
 <table class="t"><tr><th>Producto</th><th>Producido</th><th>Vendido</th><th>Merma</th><th>Consumo interno</th><th>Queda</th></tr>
 {% for r in stock %}{% if loop.first or r.category != stock[loop.index0 - 1].category %}<tr><td colspan="6" style="background:#f6f3ff;"><b>{{ r.category }}</b></td></tr>{% endif %}
 <tr><td>{{ r.name }}</td><td>{{ q(r.made, r.base) }}</td><td>{{ q(r.sold, r.base) }}</td><td>{{ q(r.waste, r.base) }}</td>
-<td>{{ q(r.internal, r.base) }}</td><td style="{{ 'color:#b42318;' if r.neg else '' }}"><b>{{ q(r.left, r.base) }}</b>{% if r.skipped %} <small class="muted">({{ r.skipped }} carga(s) en otra unidad)</small>{% endif %}</td></tr>{% endfor %}
+<td>{{ q(r.internal, r.base) }}</td><td><b>{{ q(r.left, r.base) }}</b>{% if r.skipped %} <small class="muted">({{ r.skipped }} carga(s) en otra unidad)</small>{% endif %}</td></tr>{% endfor %}
 {% if not stock %}<tr><td colspan="6" class="muted">Sin producción ni ventas de productos propios.</td></tr>{% endif %}</table>
 <h3>Detalle</h3>
 <table class="t"><tr><th>Hora</th><th>Quién</th><th>Producto</th><th>Cantidad</th><th>Nota</th><th></th></tr>
@@ -961,7 +962,7 @@ M_STOCK_HTML = """
   {% if stock %}<h3 style="margin-top:22px;">Lo que queda hoy</h3>
   <div class="muted">Producido menos vendido y merma.</div>
   {% for r in stock %}<div class="kv"><span>{{ r.name }}<br><small style="color:rgba(255,255,255,.5);">hecho {{ q(r.made, r.base) }} · vendido {{ q(r.sold + r.internal, r.base) }}{% if r.waste %} · merma {{ q(r.waste, r.base) }}{% endif %}</small></span>
-    <b style="{{ 'color:#ff8f8f;' if r.neg else '' }}">{{ q(r.left, r.base) }}</b></div>{% endfor %}{% endif %}
+    <b>{{ q(r.left, r.base) }}</b></div>{% endfor %}{% endif %}
   <h3 style="margin-top:22px;">Cargas de hoy</h3>
   {% for r in today_rows %}<div class="kv"><span>{{ r.time }} · {{ r.who }} · {{ r.what }}</span><b>{{ r.qty }}</b></div>{% endfor %}
   {% if not today_rows %}<div class="muted">Todavía no se cargó nada hoy.</div>{% endif %}
