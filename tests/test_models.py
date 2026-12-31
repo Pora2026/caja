@@ -70,6 +70,7 @@ class ModelExtractionTests(unittest.TestCase):
             "advance_request",
             "weekly_schedule",
             "schedule_template",
+            "pay_estimate",
             "pay_profile",
             "employee_profile",
             "pay_raise",

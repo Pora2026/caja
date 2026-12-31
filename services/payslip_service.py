@@ -26,6 +26,7 @@ KIND_STYLE = {
     "abs": ("#f4d6d2", "#8a1c12", "Inasistencia"),
     "pend": ("#fff4d6", "#9a5b00", "Sin confirmar"),
     "off": ("#f2f2f2", "#888888", "Franco"),
+    "est": ("#e0f0ff", "#1b5fa8", "Estimado"),
     "future": ("#ffffff", "#888888", "Próximo"),
 }
 DAY_NAMES = ("Lun", "Mar", "Mié", "Jue", "Vie", "Sáb", "Dom")
@@ -134,9 +135,17 @@ def build_payslip(row: dict, period_txt: str, pay_day_txt: str, business: str = 
             ["Valor hora", row["rate_txt"]],
             [f"Bruto ({row['to_pay']} x {row['rate_txt']})", money(row["gross"])],
             ["Consumos y adelantos", "- " + money(row["consumptions"])],
-            ["Neto a cobrar", money(row["net"])],
-        ], [120 * mm, 50 * mm], total_last=True),
+        ] + ([["Ajuste de la quincena anterior (horas estimadas)", row["adjust_txt"]]] if row.get("adjust") else [])
+        + [["Neto a cobrar", money(row["net"])]], [120 * mm, 50 * mm], total_last=True),
     ]
+    adj_items = row.get("adjust_items") or []
+    if adj_items:
+        data = [["Día", "Estimado", "Real", "Consumos", "Ajuste"]] + [
+            [a["day_txt"], a["est_txt"], a["real_txt"], money(a["cons"]), a["amount_txt"]] for a in adj_items]
+        t = table(data, [30 * mm, 30 * mm, 30 * mm, 40 * mm, 40 * mm])
+        t.setStyle(TableStyle([("FONTNAME", (0, 0), (-1, 0), "Helvetica-Bold"),
+                               ("TEXTCOLOR", (0, 0), (-1, 0), VIOLET)]))
+        story += [Paragraph("Detalle del ajuste de horas estimadas", sec), t]
     items = row.get("cons_items") or []
     if items:
         data = [["Fecha", "Detalle", "Monto"]] + [[c["day"], c["item"], money(c["amount"])] for c in items]

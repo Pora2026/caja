@@ -136,6 +136,14 @@ def register_mobile_routes(
                 cons_pending = counter()
             except Exception:  # noqa: BLE001
                 cons_pending = 0
+        pay_alerts = 0
+        if u.role == "admin":
+            counter2 = current_app.config.get("PAY_ALERTS_COUNT")
+            if counter2 is not None:
+                try:
+                    pay_alerts = counter2()
+                except Exception:  # noqa: BLE001
+                    pay_alerts = 0
         from services.pos_service import can_use_pos
 
         show_stock = can_use_pos(u)
@@ -157,7 +165,7 @@ def register_mobile_routes(
                 db.session.rollback()
                 st = None
         return render_template_string(M_MENU_HTML, u=u, pending=pending, role_txt=role_label(u),
-                                      is_manager=is_manager, cons_pending=cons_pending, show_stock=show_stock,
+                                      is_manager=is_manager, cons_pending=cons_pending, show_stock=show_stock, pay_alerts=pay_alerts,
                                       st=st, supplies_txt=supplies_txt)
 
     @app.route("/m/logout", methods=["POST"])

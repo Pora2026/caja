@@ -123,6 +123,30 @@ class PaySetting(db.Model):
     updated_at = db.Column(db.DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)
 
 
+class PayEstimate(db.Model):
+    """Horas estimadas de un dia que se pago por adelantado en la liquidacion.
+
+    La quincena paga estas horas (no las reales). Cuando el dia real se carga,
+    la diferencia (y los consumos del dia) se ajusta en la quincena siguiente
+    o se salda antes.
+    """
+
+    __tablename__ = "pay_estimate"
+
+    id = db.Column(db.Integer, primary_key=True)
+    user_id = db.Column(db.Integer, db.ForeignKey("user.id"), nullable=False)
+    day = db.Column(db.Date, nullable=False)
+    minutes = db.Column(db.Integer, nullable=False, default=0)
+    status = db.Column(db.String(10), nullable=False, default="OPEN")  # OPEN / SETTLED
+    settled_on = db.Column(db.Date)
+    created_at = db.Column(db.DateTime, default=datetime.utcnow)
+    updated_at = db.Column(db.DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)
+
+    __table_args__ = (
+        db.UniqueConstraint("user_id", "day", name="uq_pay_estimate_user_day"),
+    )
+
+
 class WeeklySchedule(db.Model):
     """Horario esperado de un colaborador para un día concreto."""
 

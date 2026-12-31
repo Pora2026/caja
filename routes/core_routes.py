@@ -207,6 +207,13 @@ def register_core_routes(
           <p class="d">Carga diaria, quincena, recibos y horarios.</p></div><span class="go">→</span>
         </a>
 
+        {% if is_admin %}
+        <a class="card" style="--k:#7c3aed;--bg:#f1ebfe" href="{{ url_for('attendance_liquidation') }}">
+          <div class="ic">🧾</div><div><p class="t">Liquidación de Haberes</p>
+          <p class="d">Estimar horas por adelantado y controlar diferencias.</p></div><span class="go"></span>
+        </a>
+        {% endif %}
+
         {% if show_pos %}
         <a class="card" style="--k:#d9822b;--bg:#fdf1e3" href="{{ url_for('pos_index') }}">
           <div class="ic">🛒</div><div><p class="t">Ventas</p>
@@ -335,6 +342,7 @@ def register_core_routes(
             username=user.username,
             role=role_label(user),
             show_pos=can_use_pos(user),
+            is_admin=(user.role == "admin"),
         )
 
     @app.route("/stock")

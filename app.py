@@ -956,9 +956,14 @@ M_MENU_HTML = """
     {# ---------------- ADMIN (sólo admin) ---------------- #}
     {% if u.role == 'admin' %}
     <section class="tab" id="t-admin" data-title="💼 Admin">
+      <div class="sec">Caja</div>
+      <div class="tiles">
+        <a class="tile wide" style="--k:#16a34a" href="{{ url_for('caja_index') }}"><i>💵</i>Panel central de Caja<small>turnos, cierres y ventas</small></a>
+      </div>
       <div class="sec">Carga en PORÁ</div>
       <div class="tiles">
         <a class="tile wide" style="--k:#0ea5e9" href="{{ url_for('m_pora_day') }}"><i>💼</i>Cargar el día en PORÁ<small>ganancia real, BNA, saldos y gastos</small></a>
+        <a class="tile wide" style="--k:#7c3aed" href="{{ url_for('m_liquidation') }}"><i>🧾</i>Liquidación de Haberes{% if pay_alerts %}<span class="badge">{{ pay_alerts }}</span>{% endif %}<small>estimar horas y controlar diferencias</small></a>
       </div>
       <div class="muted" style="margin-top:10px;">Lo de los turnos lo manda CAJA solo, al cerrar. Acá se completa lo demás.</div>
     </section>

@@ -8,9 +8,12 @@ import json
 import time
 from datetime import date, timedelta
 
+from urllib.parse import quote as url_quote
+
 from flask import Response, session
 
-from models.attendance import AttendanceReview, PayProfile, PayRaise, PaySetting, ScheduleTemplate
+from models.attendance import AttendanceReview, PayEstimate, PayProfile, PayRaise, PaySetting, ScheduleTemplate
+from services.pay_estimate_service import compute_adjustment, fmt_hours, parse_hours
 
 from services.attendance_quick_service import (
     HALF_DAY_DISCOUNT_MIN,
@@ -295,6 +298,103 @@ QR_SCREEN_HTML = """
 </html>
 """
 
+LIQ_HTML = """
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Liquidación de Haberes</title>
+{{ base_css|safe }}
+<style>
+  body{max-width:1100px;margin:0 auto;padding:10px;}
+  .lq-nav{display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin:10px 0;}
+  .lq-box{border-radius:10px;padding:10px 12px;margin:10px 0;border:1px solid #ddd;background:#fff;color:#222;}
+  .lq-ok{border-color:#7ad2a4;background:#e7f6ec;color:#14532d;}
+  .lq-bad{border-color:#e08b84;background:#fde8e6;color:#7a1d14;}
+  .lq-warn{border-color:#e6b45b;background:#fff7e0;color:#5c3b00;}
+  .lq-emp{border:1px solid #ddd;border-radius:10px;margin:8px 0;background:#fff;color:#222;}
+  .lq-emp summary{padding:10px 12px;font-weight:700;cursor:pointer;}
+  .lq-days{display:grid;grid-template-columns:repeat(auto-fill,minmax(105px,1fr));gap:8px;padding:0 12px 12px;}
+  .lq-day{border:1px solid #e3e3e3;border-radius:8px;padding:6px;font-size:13px;}
+  .lq-day b{display:block;margin-bottom:4px;}
+  .lq-day input{width:100%;box-sizing:border-box;font-size:16px;padding:6px;}
+  .lq-day small{color:#666;}
+  .lq-real{background:#f2f2f2;color:#555;}
+  .lq-scroll{overflow-x:auto;}
+  .lq-t{border-collapse:collapse;width:100%;background:#fff;color:#222;font-size:14px;}
+  .lq-t th,.lq-t td{padding:6px 8px;border-bottom:1px solid #e3e3e3;text-align:left;white-space:nowrap;}
+  .lq-t tr.alert td{background:#fde8e6;}
+  .lq-t tr.wait td{color:#888;}
+  .lq-t tr.done td{color:#666;}
+  .lq-btn{display:inline-block;padding:10px 14px;font-size:16px;font-weight:700;border-radius:8px;border:1px solid #5a2ca0;background:#5a2ca0;color:#fff;text-decoration:none;cursor:pointer;}
+  .lq-btn2{background:#f4f4f4;color:#222;border-color:#bbb;}
+  .lq-leg{font-size:13px;color:#555;margin:6px 0;}
+</style>
+</head>
+<body>
+<h2 style="margin:0;">Liquidación de Haberes</h2>
+<a class="lq-btn lq-btn2" style="margin-top:8px;" href="{{ urls.back }}">&larr; Volver</a>
+<div class="lq-nav">
+  <a class="lq-btn lq-btn2" href="{{ urls.prev }}">&lt;</a>
+  <b>Quincena del {{ start_txt }} al {{ end_txt }}</b>
+  <a class="lq-btn lq-btn2" href="{{ urls.next }}">&gt;</a>
+  {% if mode == 'pc' %}<a class="lq-btn lq-btn2" href="{{ urls.quincena }}">Ver quincena y recibos</a>{% endif %}
+</div>
+
+{% if msg %}<div class="lq-box lq-ok">{{ msg }}</div>{% endif %}
+{% if err %}<div class="lq-box lq-bad">{{ err }}</div>{% endif %}
+{% if alerts %}<div class="lq-box lq-warn"><b>Hay {{ alerts|length }} diferencia(s) para ajustar.</b> Mirá la tabla de control más abajo.</div>{% endif %}
+
+<h3>1. Estimar horas de los días que faltan</h3>
+<div class="lq-leg">Escribí la cantidad de horas, por ejemplo <b>9:10</b> o <b>5:05</b>. Vacío = sin estimar. La quincena paga lo estimado. Los consumos de esos días se descuentan después, en el ajuste.</div>
+<form method="post" action="{{ urls.save }}">
+  {% for r in grid %}
+  <details class="lq-emp" {% if r.n_est %}open{% endif %}>
+    <summary>{{ r.employee }}{% if r.n_est %} <small>({{ r.n_est }} estimado(s))</small>{% endif %}</summary>
+    <div class="lq-days">
+      {% for c in r.cells %}
+      <div class="lq-day {% if c.state == 'real' %}lq-real{% endif %}">
+        <b>{{ c.label }}</b>
+        {% if c.state == 'edit' %}<input name="{{ c.key }}" value="{{ c.value }}" placeholder="{{ c.plan or 'h:mm' }}" autocomplete="off">
+        {% elif c.state == 'locked' %}{{ c.value }} <small>saldado</small>
+        {% else %}{{ c.real }} <small>real</small>{% endif %}
+      </div>
+      {% endfor %}
+    </div>
+  </details>
+  {% endfor %}
+  <button class="lq-btn" type="submit" style="margin-top:8px;">Guardar estimaciones</button>
+</form>
+
+<h3>2. Control: estimado contra real</h3>
+<div class="lq-leg">Avisa si la diferencia es de 5 minutos o más, o si hubo consumos. Un monto positivo se le debe al colaborador; uno negativo, lo debe él.</div>
+{% if control %}
+<div class="lq-scroll"><table class="lq-t">
+  <tr><th>Colaborador</th><th>Día</th><th>Estimado</th><th>Real</th><th>Dif.</th><th>Consumos</th><th>Ajuste</th><th>Estado</th><th></th></tr>
+  {% for c in control %}
+  <tr class="{{ c.state }}">
+    <td>{{ c.employee }}</td><td>{{ c.day_txt }}</td><td>{{ c.est_txt }}</td>
+    {% if c.ready %}<td>{{ c.real_txt }}</td><td>{{ c.diff_txt }}</td>
+      <td>{% if c.cons_items %}<details><summary>{{ c.cons_txt }}</summary>{% for i in c.cons_items %}{{ i.item }}: {{ i.amount }}<br>{% endfor %}</details>{% else %}-{% endif %}</td>
+      <td><b>{{ c.amount_txt }}</b></td>
+    {% else %}<td>-</td><td>-</td><td>-</td><td>-</td>{% endif %}
+    <td>{{ c.state_txt }}</td>
+    <td>{% if c.ready and c.state == 'alert' %}
+      <form method="post" action="{{ urls.settle }}" style="margin:0;"><input type="hidden" name="id" value="{{ c.id }}"><input type="hidden" name="action" value="settle"><button class="lq-btn lq-btn2" type="submit">Saldar ahora</button></form>
+      {% elif c.ready and c.status == 'SETTLED' %}
+      <form method="post" action="{{ urls.settle }}" style="margin:0;"><input type="hidden" name="id" value="{{ c.id }}"><input type="hidden" name="action" value="reopen"><button class="lq-btn lq-btn2" type="submit">Pasar a la próxima quincena</button></form>
+      {% endif %}</td>
+  </tr>
+  {% endfor %}
+</table></div>
+{% else %}
+<div class="lq-box">Todavía no hay horas estimadas.</div>
+{% endif %}
+</body>
+</html>
+"""
+
 FORTNIGHT_HTML = """
 <!doctype html>
 <html lang="es">
@@ -335,6 +435,7 @@ FORTNIGHT_HTML = """
   <a class="btn" href="{{ url_for('attendance_fortnight', fin=prev_end) }}">&lt; Quincena anterior</a>
   <a class="btn" href="{{ url_for('attendance_fortnight') }}">Actual</a>
   <a class="btn" href="{{ url_for('attendance_fortnight', fin=next_end) }}">Quincena siguiente &gt;</a>
+  {% if is_admin %}<a class="btn" href="{{ url_for('attendance_liquidation', fin=end) }}"><b>Liquidación de Haberes</b></a>{% endif %}
 </div>
 {% if is_admin and rows %}<div style="margin:6px 0;"><a class="btn" href="{{ url_for('attendance_payslips_zip', fin=end) }}">Descargar todos los recibos (ZIP)</a>
   <span class="legend">Un PDF por persona, con el detalle de horas, licencias y consumos.</span></div>{% endif %}
@@ -376,7 +477,7 @@ FORTNIGHT_HTML = """
     <td>{% if r.cons_items %}<details><summary>{{ r.consumptions|money }}</summary>
       <table>{% for c in r.cons_items %}<tr><td>{{ c.day }}</td><td>{{ c.item }}</td><td>{{ c.amount|money }}</td></tr>{% endfor %}</table>
     </details>{% else %}{{ r.consumptions|money }}{% endif %}</td>
-    <td class="pay">{{ r.net|money }}</td>
+    <td class="pay">{{ r.net|money }}{% if r.adjust %}<span class="sub">incluye ajuste {{ r.adjust_txt }}</span>{% endif %}{% if r.est_days %}<span class="sub">{{ r.est_days }} d. estimado(s)</span>{% endif %}</td>
     {% if is_admin %}<td><a href="{{ url_for('attendance_payslip', fin=end, uid=r.uid) }}">PDF</a></td>{% endif %}
   </tr>
   {% endfor %}
@@ -464,7 +565,8 @@ M_FORTNIGHT_HTML = """
         <div class="dr">Valor hora <span class="h">{{ r.rate_txt }}</span></div>
         <div class="dr">Bruto <span class="h">{{ r.gross|money }}</span></div>
         <div class="dr">Consumos y adelantos <span class="h">{{ r.consumptions|money }}</span></div>
-        <div class="dr"><b>Neto</b> <span class="h">{{ r.net|money }}</span></div>
+        {% if r.adjust %}<div class="dr">Ajuste quincena anterior <span class="h">{{ r.adjust_txt }}</span></div>{% endif %}
+<div class="dr"><b>Neto</b> <span class="h">{{ r.net|money }}</span></div>
         <a class="btn2" style="margin-top:10px;" href="{{ url_for('m_my_payslip', fin=end) }}">Descargar mi recibo (PDF)</a>
         {% if r.pending %}<div class="muted" style="margin-top:6px;">{{ r.pending }} día(s) sin confirmar todavía.</div>{% endif %}
       {% endfor %}
@@ -1479,6 +1581,7 @@ def register_attendance_quick_routes(
             PayProfile.__table__.create(bind=db.engine, checkfirst=True)
             PaySetting.__table__.create(bind=db.engine, checkfirst=True)
             PayRaise.__table__.create(bind=db.engine, checkfirst=True)
+            PayEstimate.__table__.create(bind=db.engine, checkfirst=True)
             pay_ready["ok"] = True
 
     def _base_rate(on: date | None = None) -> float:
@@ -1532,11 +1635,82 @@ def register_attendance_quick_routes(
     def _is_vacation(emp: str, d: date, row) -> bool:
         return bool(svc.is_vacation(emp, d) or (row is not None and (row.novelty or "") == "Vacaciones"))
 
+    def _signed_money(v: int) -> str:
+        return ("+" if v > 0 else "-" if v < 0 else "") + _money_txt(abs(v))
+
+    def _estimate_result(e, u, profiles=None, hires=None):
+        """Compara una estimacion (ya pagada) con lo real cargado del dia."""
+        emp = (u.username or "").strip()
+        _qs, qe = fortnight_for(e.day)
+        res = {"id": e.id, "uid": u.id, "employee": emp, "day": e.day,
+               "day_txt": e.day.strftime("%d/%m"), "est_min": int(e.minutes or 0),
+               "est_txt": fmt_hours(e.minutes or 0), "status": e.status,
+               "q_end": qe, "applies_end": qe + timedelta(days=14), "ready": False,
+               "alert": False, "amount": 0, "cons": 0, "cons_items": []}
+        row, _exp, _lay, has_payload = _day_info(emp, e.day)
+        if not has_payload:
+            return res
+        profiles = profiles if profiles is not None else _profiles()
+        hires = hires if hires is not None else _hire_dates()
+        rate = _rate(_base_rate(qe), profiles.get(u.id), _years_at(profiles.get(u.id), hires.get(u.id), qe))
+        real = int(svc.compute_work_minutes_and_flags(row).get("payable_min") or 0)
+        items, cons = [], 0
+        if row is not None and row.id and AttendanceConsumption is not None:
+            for c in (AttendanceConsumption.query.filter_by(attendance_id=row.id)
+                      .order_by(AttendanceConsumption.idx.asc()).all()):
+                amt = int(c.amount or 0)
+                if not amt and not c.item:
+                    continue
+                cons += amt
+                items.append({"day": e.day.strftime("%d/%m"), "item": c.item or "consumo", "amount": amt})
+        adj = compute_adjustment(int(e.minutes or 0), real, cons, rate)
+        d = adj["diff_min"]
+        res.update(adj)
+        res.update(ready=True, real_min=real, real_txt=fmt_hours(real), cons_items=items,
+                   diff_txt=("+" if d > 0 else "-" if d < 0 else "") + fmt_hours(abs(d)),
+                   amount_txt=_signed_money(adj["amount"]), cons_txt=_money_txt(cons))
+        return res
+
+    def _prev_adjustments(u, start: date, end: date):
+        """Ajustes de la quincena anterior que se aplican en la quincena que termina en `end`."""
+        out = []
+        for e in (PayEstimate.query
+                  .filter(PayEstimate.user_id == u.id, PayEstimate.status == "OPEN",
+                          PayEstimate.day < start, PayEstimate.day >= start - timedelta(days=14))
+                  .order_by(PayEstimate.day.asc()).all()):
+            r = _estimate_result(e, u)
+            if r["ready"] and r["amount"] and r["applies_end"] == end:
+                out.append(r)
+        return out
+
+    def _alert_count() -> int:
+        """Ajustes con diferencia que todavia no se aplicaron ni se saldaron."""
+        n = 0
+        today = local_today()
+        users = {u.id: u for u in svc.collaborators(include_inactive=True)}
+        try:
+            _pay_tables()
+            for e in PayEstimate.query.filter_by(status="OPEN").all():
+                u = users.get(e.user_id)
+                if u is None:
+                    continue
+                r = _estimate_result(e, u)
+                if r["ready"] and r["alert"] and r["applies_end"] >= today:
+                    n += 1
+        except Exception:  # noqa: BLE001
+            db.session.rollback()
+            return 0
+        return n
+
+    app.config["PAY_ALERTS_COUNT"] = _alert_count
+
     def _fortnight_rows(users, start: date, end: date, today: date):
         days = [start + timedelta(days=i) for i in range(13) if (start + timedelta(days=i)).weekday() != 6]
         base = _base_rate(end)
         profiles = _profiles()
         hires = _hire_dates()
+        est_map = {(e.user_id, e.day): int(e.minutes or 0) for e in PayEstimate.query.filter(
+            PayEstimate.day >= start, PayEstimate.day <= end).all()}
         rows = []
         pending_total = 0
         for u in users:
@@ -1544,6 +1718,7 @@ def register_attendance_quick_routes(
             planned = payable = tardy_min = 0
             worked_days = rp = sick = exam = leave = absences = holiday_days = pending = vacation = 0
             consumptions = 0
+            est_days = 0
             tardies = 0
             pending_days = []
             cons_items = []
@@ -1559,6 +1734,16 @@ def register_attendance_quick_routes(
                 day_cons = 0
                 if slots:
                     planned += svc.planned_minutes_from_expected(expected)
+                est_min = est_map.get((u.id, d))
+                if est_min is not None:
+                    # Dia liquidado por adelantado: se paga lo estimado; la diferencia y los
+                    # consumos reales se ajustan en la quincena siguiente.
+                    payable += est_min
+                    if est_min > 0:
+                        worked_days += 1
+                    est_days += 1
+                    cell.update(kind="est", hours=svc.fmt_minutes(est_min), tags=["Estimado"])
+                    continue
                 if row is not None and row.id and AttendanceConsumption is not None:
                     for c in (AttendanceConsumption.query.filter_by(attendance_id=row.id)
                               .order_by(AttendanceConsumption.idx.asc()).all()):
@@ -1659,6 +1844,8 @@ def register_attendance_quick_routes(
             to_pay_min = max(0, payable - discount)
             rate = _rate(base, profiles.get(u.id), _years_at(profiles.get(u.id), hires.get(u.id), end))
             gross = int(round(to_pay_min / 60 * rate))
+            adjust_items = _prev_adjustments(u, start, end)
+            adjust = sum(int(a["amount"]) for a in adjust_items)
             pending_total += pending
             rows.append({
                 "employee": emp,
@@ -1699,7 +1886,11 @@ def register_attendance_quick_routes(
                 "rate_txt": _money_txt(rate),
                 "gross": gross,
                 "consumptions": consumptions,
-                "net": gross - consumptions,
+                "net": gross - consumptions + adjust,
+                "adjust": adjust,
+                "adjust_txt": _signed_money(adjust) if adjust else "",
+                "adjust_items": adjust_items,
+                "est_days": est_days,
                 "pending": pending or "-",
             })
         return rows, pending_total
@@ -1761,6 +1952,189 @@ def register_attendance_quick_routes(
             profiles=profile_rows,
             raises=raises,
         )
+
+    # ------------------------------------------------------------------
+    # Liquidacion de Haberes: horas estimadas por adelantado y control
+    # ------------------------------------------------------------------
+    def _liq_admin(mode: str):
+        me = (mobile_current_user() if mode == "m" else (current_user() if current_user else None))
+        return me if me is not None and me.role == "admin" else None
+
+    def _liq_urls(mode: str, end: date) -> dict:
+        p = "m_" if mode == "m" else "attendance_"
+        return {
+            "page": url_for(p + "liquidation", fin=end.isoformat()),
+            "save": url_for(p + "liquidation_save", fin=end.isoformat()),
+            "settle": url_for(p + "liquidation_settle", fin=end.isoformat()),
+            "prev": url_for(p + "liquidation", fin=(end - timedelta(days=14)).isoformat()),
+            "next": url_for(p + "liquidation", fin=(end + timedelta(days=14)).isoformat()),
+            "back": url_for("m_menu") + "#admin" if mode == "m" else url_for("asistencia"),
+            "quincena": url_for("attendance_fortnight", fin=end.isoformat()),
+        }
+
+    def _liq_days(start: date):
+        return [start + timedelta(days=i) for i in range(13) if (start + timedelta(days=i)).weekday() != 6]
+
+    def _liq_page(mode: str):
+        if _liq_admin(mode) is None:
+            return Response("Solo administradores.", status=403)
+        _ensure_table()
+        _pay_tables()
+        from sqlalchemy import and_, or_
+
+        today = local_today()
+        start, end = _fortnight_period()
+        users = svc.collaborators(include_inactive=False)
+        days = _liq_days(start)
+        est = {(e.user_id, e.day): e for e in PayEstimate.query.filter(
+            PayEstimate.day >= start, PayEstimate.day <= end).all()}
+        dn = ("Lun", "Mar", "Mié", "Jue", "Vie", "Sáb")
+        grid = []
+        for u in users:
+            emp = (u.username or "").strip()
+            cells = []
+            for d in days:
+                row, expected, layout, has_payload = _day_info(emp, d)
+                e = est.get((u.id, d))
+                plan = svc.fmt_minutes(svc.planned_minutes_from_expected(expected)) if planned_slots(expected, layout) else ""
+                cell = {"label": f"{dn[d.weekday()]} {d.strftime('%d/%m')}", "key": f"e_{u.id}_{d.strftime('%Y%m%d')}",
+                        "plan": plan, "value": "", "state": "edit", "real": ""}
+                if e is not None:
+                    cell["value"] = fmt_hours(e.minutes)
+                    if e.status == "SETTLED":
+                        cell["state"] = "locked"
+                elif has_payload:
+                    calc = svc.compute_work_minutes_and_flags(row)
+                    cell.update(state="real", real=svc.fmt_minutes(int(calc.get("payable_min") or 0)))
+                cells.append(cell)
+            grid.append({"employee": emp, "cells": cells,
+                         "n_est": sum(1 for c in cells if c["state"] in ("edit", "locked") and c["value"])})
+
+        users_by_id = {u.id: u for u in svc.collaborators(include_inactive=True)}
+        profiles, hires = _profiles(), _hire_dates()
+        ests = (PayEstimate.query.filter(or_(and_(PayEstimate.day >= start, PayEstimate.day <= end),
+                                             and_(PayEstimate.status == "OPEN", PayEstimate.day < start)))
+                .order_by(PayEstimate.day.asc(), PayEstimate.user_id.asc()).all())
+        control = []
+        for e in ests:
+            u = users_by_id.get(e.user_id)
+            if u is None:
+                continue
+            r = _estimate_result(e, u, profiles, hires)
+            r["applies_txt"] = r["applies_end"].strftime("%d/%m/%Y")
+            if not r["ready"]:
+                r.update(state="wait", state_txt="Falta cargar el día real")
+            elif e.status == "SETTLED":
+                r.update(state="done", state_txt="Saldado" + (f" el {e.settled_on.strftime('%d/%m')}" if e.settled_on else ""))
+            elif r["applies_end"] < today:
+                r.update(state="done", state_txt=f"Incluido en la quincena del {r['applies_txt']}")
+            elif r["alert"]:
+                r.update(state="alert", state_txt=f"Se ajusta en la quincena del {r['applies_txt']}")
+            else:
+                r.update(state="ok", state_txt="Sin diferencias")
+            control.append(r)
+        alerts = [c for c in control if c["state"] == "alert"]
+        urls = _liq_urls(mode, end)
+        return render_template_string(
+            LIQ_HTML,
+            base_css=MOBILE_BASE_CSS if mode == "m" else BASE_CSS,
+            mode=mode, urls=urls, grid=grid, control=control, alerts=alerts,
+            start_txt=start.strftime("%d/%m/%Y"), end_txt=end.strftime("%d/%m/%Y"),
+            msg=(request.args.get("msg") or "")[:300], err=(request.args.get("err") or "")[:600],
+        )
+
+    def _liq_save(mode: str):
+        if _liq_admin(mode) is None:
+            return Response("Solo administradores.", status=403)
+        _ensure_table()
+        _pay_tables()
+        start, end = _fortnight_period()
+        users = svc.collaborators(include_inactive=False)
+        est = {(e.user_id, e.day): e for e in PayEstimate.query.filter(
+            PayEstimate.day >= start, PayEstimate.day <= end).all()}
+        changed, errs = 0, []
+        for u in users:
+            emp = (u.username or "").strip()
+            for d in _liq_days(start):
+                raw = request.form.get(f"e_{u.id}_{d.strftime('%Y%m%d')}")
+                if raw is None:
+                    continue
+                cur = est.get((u.id, d))
+                if cur is not None and cur.status == "SETTLED":
+                    continue
+                try:
+                    mins = parse_hours(raw)
+                except ValueError:
+                    errs.append(f"{emp} {d.strftime('%d/%m')}: \"{raw.strip()[:12]}\" no es una cantidad de horas (ej. 9:10)")
+                    continue
+                if mins is None:
+                    if cur is not None:
+                        db.session.delete(cur)
+                        changed += 1
+                    continue
+                if cur is None:
+                    if _day_info(emp, d)[3]:
+                        errs.append(f"{emp} {d.strftime('%d/%m')}: ya tiene horario real cargado")
+                        continue
+                    db.session.add(PayEstimate(user_id=u.id, day=d, minutes=mins, status="OPEN"))
+                    changed += 1
+                elif cur.minutes != mins:
+                    cur.minutes = mins
+                    changed += 1
+        if errs:
+            db.session.rollback()
+            return redirect(_liq_urls(mode, end)["page"] + "&err=" + url_quote("; ".join(errs)))
+        db.session.commit()
+        return redirect(_liq_urls(mode, end)["page"] + "&msg=" + url_quote(
+            f"Guardado ({changed} cambio(s))." if changed else "No había cambios."))
+
+    def _liq_settle(mode: str):
+        if _liq_admin(mode) is None:
+            return Response("Solo administradores.", status=403)
+        _pay_tables()
+        _start, end = _fortnight_period()
+        e = db.session.get(PayEstimate, int(request.form.get("id") or 0))
+        if e is None:
+            return redirect(_liq_urls(mode, end)["page"] + "&err=" + url_quote("No se encontró la estimación."))
+        if (request.form.get("action") or "") == "reopen":
+            e.status, e.settled_on = "OPEN", None
+            msg = "Vuelve a la quincena siguiente."
+        else:
+            e.status, e.settled_on = "SETTLED", local_today()
+            msg = "Ajuste saldado. No se incluye en la quincena siguiente."
+        db.session.commit()
+        return redirect(_liq_urls(mode, end)["page"] + "&msg=" + url_quote(msg))
+
+    @app.route("/asistencia/liquidacion", endpoint="attendance_liquidation")
+    @login_required
+    def attendance_liquidation():
+        return _liq_page("pc")
+
+    @app.route("/asistencia/liquidacion/guardar", methods=["POST"], endpoint="attendance_liquidation_save")
+    @login_required
+    def attendance_liquidation_save():
+        return _liq_save("pc")
+
+    @app.route("/asistencia/liquidacion/saldar", methods=["POST"], endpoint="attendance_liquidation_settle")
+    @login_required
+    def attendance_liquidation_settle():
+        return _liq_settle("pc")
+
+    @app.route("/m/liquidacion", endpoint="m_liquidation")
+    @mobile_login_required
+    def m_liquidation():
+        return _liq_page("m")
+
+    @app.route("/m/liquidacion/guardar", methods=["POST"], endpoint="m_liquidation_save")
+    @mobile_login_required
+    def m_liquidation_save():
+        return _liq_save("m")
+
+    @app.route("/m/liquidacion/saldar", methods=["POST"], endpoint="m_liquidation_settle")
+    @mobile_login_required
+    def m_liquidation_settle():
+        return _liq_settle("m")
+
 
     def _payslip_for(u, start, end):
         from services.payslip_service import build_payslip
