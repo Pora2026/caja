@@ -243,6 +243,38 @@ def register_cierre_routes(app, *, login_required, current_user, Shift, ShiftClo
                                       "<p>Registro de las pruebas hechas con 'Probar el cierre sin guardar'.</p>{{ body|safe }}",
                                       base_css=BASE_CSS, body=body)
 
+    @app.route("/caja/exportar-ventas", endpoint="export_sales_csv")
+    @login_required
+    def export_sales_csv():
+        """CSV con cada venta (fecha, hora local, medio, monto) para cruzar con el reporte de Mercado Pago."""
+        import csv
+        import io
+        from datetime import date as _date, timedelta as _td
+        from flask import Response
+        from models.pos import PosSale
+        from services.pos_service import ensure_tables as _ens
+        me = current_user()
+        if not me or me.role != "admin":
+            return "Solo administradores.", 403
+        _ens()
+        try:
+            d1 = _date.fromisoformat((request.args.get("desde") or "")[:10])
+        except ValueError:
+            d1 = _date(2026, 12, 28)
+        try:
+            d2 = _date.fromisoformat((request.args.get("hasta") or "")[:10])
+        except ValueError:
+            d2 = local_today()
+        buf = io.StringIO()
+        w = csv.writer(buf, delimiter=";")
+        w.writerow(["id", "dia", "hora_local", "turno", "canal", "medio", "total", "estado", "vendedor", "nota"])
+        for x in PosSale.query.filter(PosSale.day >= d1, PosSale.day <= d2).order_by(PosSale.created_at.asc()).all():
+            loc = x.created_at - _td(hours=3) if x.created_at else None
+            w.writerow([x.id, x.day.isoformat(), loc.strftime("%H:%M:%S") if loc else "",
+                        "Mañana" if loc and loc.hour < 14 else "Tarde", x.channel, x.payment, int(x.total or 0),
+                        x.status, x.seller or "", (x.note or "").replace("\n", " ")])
+        return Response("\ufeff" + buf.getvalue(), mimetype="text/csv; charset=utf-8",
+                        headers={"Content-Disposition": f'attachment; filename="ventas_{d1.isoformat()}_{d2.isoformat()}.csv"'})
     @app.route("/caja/auditoria", endpoint="cash_audit")
     @login_required
     def cash_audit():
@@ -366,7 +398,7 @@ def register_cierre_routes(app, *, login_required, current_user, Shift, ShiftClo
                 f"<th class='r'>{money(tot['oth'])}</th><th></th><th></th><th></th></tr>")
         fl = "".join(f"<li>{f}</li>" for f in findings) or "<li>Sin hallazgos.</li>"
         body = (f"<form method='get'>Desde <input type='date' name='desde' value='{d1.isoformat()}'> hasta "
-                f"<input type='date' name='hasta' value='{d2.isoformat()}'> <button class='btn'>Ver</button></form>"
+                f"<input type='date' name='hasta' value='{d2.isoformat()}'> <button class='btn'>Ver</button> <a class='btn' href='/caja/exportar-ventas?desde={d1.isoformat()}&hasta={d2.isoformat()}'>Bajar ventas (CSV)</a></form>"
                 f"<h3>Que surge</h3><ul>{fl}</ul><div style='overflow-x:auto'><table class='t'>{head}{''.join(out)}{foot}</table></div>"
                 "<p style='font-size:12px;color:#555'>Esperado = apertura + ventas en efectivo - egresos. "
                 "Apertura debe ser igual a lo que quedo en caja el turno anterior. "
