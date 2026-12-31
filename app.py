@@ -871,6 +871,7 @@ M_MENU_HTML = """
         <a class="tile" style="--k:#8b5cf6" href="{{ url_for('m_adv_new') }}"><i>💵</i>Pedir adelanto</a>
         <a class="tile" style="--k:#8b5cf6" href="{{ url_for('m_adv_history') }}"><i>🗂</i>Mis adelantos<small>historial</small></a>
         <a class="tile" style="--k:#8b5cf6" href="{{ url_for('m_rrhh') }}"><i>👤</i>RRHH<small>datos y licencias</small></a>
+        <a class="tile wide" style="--k:#0f766e" href="{{ url_for('home') }}"><i>🖥</i>Ir al programa completo<small>la versión de la PC</small></a>
       </div>
 
       {% if not has_pend %}<div class="muted" style="margin-top:12px;">Nada pendiente. 👍</div>{% endif %}
