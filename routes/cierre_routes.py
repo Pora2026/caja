@@ -177,7 +177,7 @@ NO_SHIFT_HTML = """
 <p>{% for t, name in turns %}<a class="btn" href="{{ url_for('open_shift', turn=t, d=today) }}">Abrir turno {{ name }}</a> {% endfor %}</p>
 {% if closed %}<h3>🧪 Probar el cierre sin guardar</h3>
 <div class="muted">Estos turnos ya están cerrados. Podés probar el cierre nuevo con ellos: no cambia ningún dato.</div>
-<p>{% for c in closed %}<a class="btn2" href="{{ url_for('shift_cierre', id=c.id, prueba=1) }}">Probar con el turno {{ c.name }}</a> {% endfor %}</p>{% endif %}
+<p>{% for c in closed %}<a class="btn2" href="{{ url_for('shift_cierre', id=c.id, prueba=1) }}">Probar con el turno {{ c.name }}</a> {% endfor %}</p>{% endif %}<p><a href="/caja/pruebas-cierre">Ver registro de pruebas de cierre</a></p>
 </body></html>
 """
 
@@ -213,6 +213,35 @@ def register_cierre_routes(app, *, login_required, current_user, Shift, ShiftClo
                              + (f" ({reasons[r['key']]})" if reasons.get(r["key"]) else ""))
         lines += ["", f"Egresos: {money(egresos)}", f"Retirado: {money(retiro)} · Queda en caja: {money(cash_final)}"]
         return "\n".join(lines)
+
+    @app.route("/caja/pruebas-cierre", endpoint="trial_closes")
+    @login_required
+    def trial_closes():
+        import json as _json
+        from html import escape
+        me = current_user()
+        if not me or me.role != "admin":
+            return "Solo administradores.", 403
+        from models.caja import ShiftTrial
+        ShiftTrial.__table__.create(bind=db.engine, checkfirst=True)
+        out = []
+        for t in ShiftTrial.query.order_by(ShiftTrial.id.desc()).limit(100).all():
+            s = Shift.query.get(t.shift_id)
+            det = "".join(
+                f"<tr><td>{escape(str(r['label']))}</td><td>{money(r['expected'])}</td><td>{money(r['real'])}</td>"
+                f"<td>{money(r['diff'])}</td></tr>" for r in _json.loads(t.rows_json or "[]"))
+            when = t.created_at.strftime("%d/%m %H:%M") if t.created_at else ""
+            out.append(
+                f"<details style='margin:8px 0;border:1px solid #ddd;border-radius:8px;padding:8px;'><summary><b>{when}</b> · "
+                f"{s.day.strftime('%d/%m') if s else '?'} {TURN_NAMES.get(s.turn, s.turn) if s else ''} · cerró {escape(t.closer or '')}"
+                f" · contado {money(t.counted_cash)} · retiro {money(t.withdrawn)} · queda {money(t.cash_final)}</summary>"
+                f"<table style='border-collapse:collapse;margin-top:6px;'><tr><th>Medio</th><th>Esperado</th><th>Real</th><th>Dif.</th></tr>{det}</table>"
+                f"<div>Egresos: {money(t.egresos)} · Billetes: {escape(t.bills_json or '')}</div></details>")
+        body = "".join(out) or "<p>Todavía no hay pruebas registradas.</p>"
+        return render_template_string("<!doctype html><meta charset='utf-8'>{{ base_css|safe }}"
+                                      "<a href='/ventas/cierre'>&larr; Volver</a><h2>Pruebas de cierre</h2>"
+                                      "<p>Registro de las pruebas hechas con 'Probar el cierre sin guardar'.</p>{{ body|safe }}",
+                                      base_css=BASE_CSS, body=body)
 
     @app.route("/ventas/cierre", endpoint="pos_cierre")
     @login_required
@@ -296,6 +325,17 @@ def register_cierre_routes(app, *, login_required, current_user, Shift, ShiftClo
         closer = (form.get("closer") or default_closer)[:50]
         retiro = counted - cash_final
         if prueba:
+            try:   # solo registra la prueba para auditar; no cambia el turno ni la caja
+                import json as _json
+                from models.caja import ShiftTrial
+                ShiftTrial.__table__.create(bind=db.engine, checkfirst=True)
+                db.session.add(ShiftTrial(
+                    shift_id=s.id, closer=closer, counted_cash=counted, cash_final=cash_final, withdrawn=retiro,
+                    egresos=egresos, bills_json=_json.dumps(bills), rows_json=_json.dumps(rows, ensure_ascii=False),
+                    reasons_json=_json.dumps(reasons, ensure_ascii=False)))
+                db.session.commit()
+            except Exception:  # noqa: BLE001
+                db.session.rollback()
             return render_template_string(CIERRE_HTML, mode="done", summary=_summary(s, closer, rows, reasons, egresos,
                                                                                     retiro, cash_final),
                                           summary_q="", **ctx)

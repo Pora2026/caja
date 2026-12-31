@@ -56,6 +56,23 @@ class ShiftAudit(db.Model):
     created_at = db.Column(db.DateTime, default=datetime.utcnow)
 
 
+class ShiftTrial(db.Model):
+    """Prueba de cierre ("Probar sin guardar"): no toca el turno, solo deja el registro para auditar."""
+    __tablename__ = "shift_trial"
+
+    id = db.Column(db.Integer, primary_key=True)
+    shift_id = db.Column(db.Integer, db.ForeignKey("shift.id"), nullable=False)
+    closer = db.Column(db.String(50))
+    counted_cash = db.Column(db.Integer, default=0)
+    cash_final = db.Column(db.Integer, default=0)
+    withdrawn = db.Column(db.Integer, default=0)
+    egresos = db.Column(db.Integer, default=0)
+    bills_json = db.Column(db.Text)
+    rows_json = db.Column(db.Text)
+    reasons_json = db.Column(db.Text)
+    created_at = db.Column(db.DateTime, default=datetime.utcnow)
+
+
 class ShiftClose(db.Model):
     id = db.Column(db.Integer, primary_key=True)
     shift_id = db.Column(db.Integer, db.ForeignKey("shift.id"), unique=True)
