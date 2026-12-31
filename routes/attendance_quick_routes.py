@@ -508,16 +508,11 @@ FORTNIGHT_HTML = """
   .pendbox{border-color:#e6b45b;background:#fff7e0;color:#5c3b00;}
   .pendbox ul{margin:6px 0 0 18px;padding:0;}
   .off{color:#888;text-decoration:line-through;}
-  .q td.c-est,.q th.c-est{background:#e8f3ff!important;}
-  .q td.c-tar,.q th.c-tar{background:#fdeceb!important;}
-  .q td.c-lic,.q th.c-lic{background:#f3efff!important;}
-  .q td.c-hol,.q th.c-hol{background:#fff0f4!important;}
-  .q td.c-mon,.q th.c-mon{background:#eef7ee!important;}
-  .q td.c-con,.q th.c-con{background:#fff7e0!important;}
-  .q td.c-net,.q th.c-net{background:#d9f0e0!important;font-weight:700;}
-  .q td.c-wrk,.q th.c-wrk{background:#e7f6ec!important;}
-  .q .cl{display:block;font-size:11px;white-space:normal;text-align:left;line-height:1.3;}
-  .q .cl.adv{color:#b54708;font-weight:700;} .q .cl.con{color:#6b4e00;}
+  .q td.c-key,.q th.c-key{background:#e7f6ec!important;}
+  .q td.c-net,.q th.c-net{background:#cfe8d8!important;font-weight:700;}
+  .q td.c-con,.q th.c-con{background:#fff4d6!important;}
+  .qc .cl{display:block;font-size:11px;line-height:1.25;color:#8a4b00;}
+  .qc .cl.adv{font-weight:700;color:#b54708;} .qc details summary{cursor:pointer;font-size:11px;color:#8a4b00;}
   .q td .sub{display:block;font-size:11px;color:#6b3fa0;white-space:normal;}
   .q details summary{cursor:pointer;}
   .q details table{margin-top:4px;font-size:12px;border-collapse:collapse;}
@@ -560,19 +555,19 @@ FORTNIGHT_HTML = """
 </div>{% endif %}
 <table class="q">
   <tr>
-    <th>Empleado</th><th>Días trab.</th><th>Hs planificadas</th><th class="c-est">Hs estimadas</th><th class="c-wrk">Hs trabajadas</th>
-    <th class="c-tar">Desc. tardanzas</th><th>Hs a pagar</th>
-    <th class="c-lic">Licencias / Vacac. / Inasist.</th><th class="c-hol">Feriados</th>
-    <th class="c-mon">$ x hs</th><th class="c-mon">Bruto</th><th class="c-con">Consumos / adelantos</th><th class="c-net">Neto</th><th>Recibo</th>
+    <th>Empleado</th><th>Días trab.</th><th>Hs planificadas</th><th class="c-key">Hs trabajadas</th>
+    <th>Desc. tardanzas</th>
+    <th>Licencias / Vacac. / Inasist.</th><th>Feriados</th>
+    <th class="c-key">$ x hs</th><th>Bruto</th><th class="c-con">Consumos / adelantos</th><th class="c-net">Neto</th><th>Recibo</th>
   </tr>
   {% for r in rows %}
   <tr class="{{ 'row-lic' if r.on_leave else '' }}">
     <td class="emp">{{ r.employee }}</td>
     <td>{{ r.days_worked }}</td>
     <td>{{ r.planned }}</td>
-    <td class="c-est {{ '' if r.est_txt != '00:00' else 'muted' }}">{{ r.est_txt }}</td>
-    <td class="c-wrk">{{ r.payable }}</td>
-    <td class="c-tar">{% if r.discount_due %}
+    
+    <td class="c-key">{{ r.payable }}{% if r.est_days %}<span class="sub" style="color:#555;">incl. {{ r.est_txt }} estimadas</span>{% endif %}</td>
+    <td>{% if r.discount_due %}
       <b class="{{ 'bad' if r.discount_on else 'off' }}" style="font-size:16px;">-{{ r.discount_amount_txt }}</b>
       <span class="sub">{{ r.tardy_txt }}</span>
       {% if is_admin %}<form method="post" action="{{ url_for('attendance_pay_settings') }}" style="margin:0;">
@@ -582,15 +577,15 @@ FORTNIGHT_HTML = """
       </form>{% elif not r.discount_on %}<div style="font-size:12px;">no se aplica</div>{% endif %}
     {% elif r.tardies %}-<span class="sub" style="color:#b42318;">{{ r.tardy_txt }}</span>
     {% else %}-{% endif %}</td>
-    <td class="pay">{{ r.to_pay }}</td>
-    <td class="c-lic">{% if r.lic_all|length > 1 %}<details><summary><b>{{ r.lic_big }}</b> <span class="sub" style="display:inline;">{{ r.lic_all|length }} conceptos</span></summary>
+    
+    <td>{% if r.lic_all|length > 1 %}<details><summary><b>{{ r.lic_big }}</b> <span class="sub" style="display:inline;">{{ r.lic_all|length }} conceptos</span></summary>
       {% for l in r.lic_all %}<span class="sub" style="color:#333;">{{ l.value }} · {{ l.label }}</span>{% endfor %}</details>
     {% elif r.lic_all %}<b style="font-size:15px;">{{ r.lic_all[0].value }}</b><span class="sub">{{ r.lic_all[0].label }}</span>
     {% else %}-{% endif %}</td>
-    <td class="c-hol">{% if r.hol_lines %}{% for l in r.hol_lines %}<span class="sub" style="color:#333;font-size:13px;">{{ l.value }}</span><span class="sub">{{ l.label }}</span>{% endfor %}{% else %}-{% endif %}</td>
-    <td class="c-mon">{{ r.rate_txt }}</td>
-    <td class="c-mon">{{ r.gross|money }}</td>
-    <td class="c-con">{% if r.cons_items %}<details><summary><b>{{ r.consumptions|money }}</b>{% for c in r.cons_items[:3] %}{% if 'adelanto' in c.item|lower %}<span class="cl adv">Adelanto {{ c.amount|money }}</span>{% else %}<span class="cl con">{{ c.item }} &middot; {{ c.amount|money }}</span>{% endif %}{% endfor %}{% if r.cons_items|length > 3 %}<span class="cl">+{{ r.cons_items|length - 3 }} m&aacute;s</span>{% endif %}</summary>
+    <td>{% if r.hol_lines %}{% for l in r.hol_lines %}<span class="sub" style="color:#333;font-size:13px;">{{ l.value }}</span><span class="sub">{{ l.label }}</span>{% endfor %}{% else %}-{% endif %}</td>
+    <td class="c-key">{{ r.rate_txt }}</td>
+    <td>{{ r.gross|money }}</td>
+    <td class="c-con">{% if r.cons_items %}<details><summary>{{ r.consumptions|money }}</summary>
       <table>{% for c in r.cons_items %}<tr><td>{{ c.day }}</td><td>{{ c.item }}</td><td>{{ c.amount|money }}</td></tr>{% endfor %}</table>
     </details>{% else %}{{ r.consumptions|money }}{% endif %}</td>
     <td class="c-net">{{ r.net|money }}{% if r.adjust %}<span class="sub">incluye ajuste {{ r.adjust_txt }}</span>{% endif %}{% if r.est_days %}<span class="sub">{{ r.est_days }} d. estimado(s)</span>{% endif %}</td>
@@ -613,7 +608,7 @@ FORTNIGHT_HTML = """
       <td class="k-{{ c.kind or 'future' }}"><b>{{ c.date.strftime('%d/%m') }}</b>
         {% if c.hours %}<div class="h">{{ c.hours }}</div>{% endif %}
         {% if c.times %}<div class="s" style="color:#666;">{{ c.times }}</div>{% endif %}
-        {% for t in c.tags %}<div class="s">{{ t }}</div>{% endfor %}</td>
+        {% for t in c.tags %}<div class="s">{{ t }}</div>{% endfor %}{% if c.cons|length == 1 %}{% set x=c.cons[0] %}<span class="cl{{ ' adv' if x.adv else '' }}">{{ 'Adelanto' if x.adv else 'Consumo: ' ~ x.item }}</span>{% elif c.cons %}<details><summary>{{ c.cons|length }} consumos/adelantos</summary>{% for x in c.cons %}<span class="cl{{ ' adv' if x.adv else '' }}">{{ 'Adelanto' if x.adv else x.item }} &middot; {{ x.amount|money }}</span>{% endfor %}</details>{% endif %}</td>
     {% endfor %}</tr>{% endfor %}
   </table>
 </details>
@@ -1822,7 +1817,7 @@ def register_attendance_quick_routes(
                 hday = (svc.get_holiday_type(d) or "").upper().strip()
                 row, expected, layout, has_payload = _day_info(emp, d)
                 slots = planned_slots(expected, layout)
-                cell = {"date": d, "kind": "", "hours": "", "times": "", "tags": []}
+                cell = {"date": d, "kind": "", "hours": "", "times": "", "tags": [], "cons": []}
                 cal.append(cell)
                 day_cons = 0
                 if slots:
@@ -1845,7 +1840,7 @@ def register_attendance_quick_routes(
                         if not amt and not c.item:
                             continue
                         consumptions += amt
-                        day_cons += amt
+                        day_cons += amt; cell["cons"].append({"item": c.item or "consumo", "amount": amt, "adv": "adelanto" in (c.item or "").lower()})
                         cons_items.append({"day": d.strftime("%d/%m"), "item": c.item or "consumo", "amount": amt})
                 if not has_payload:
                     if slots and _is_vacation(emp, d, row):
