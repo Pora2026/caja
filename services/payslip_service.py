@@ -111,7 +111,7 @@ def build_payslip(row: dict, period_txt: str, pay_day_txt: str, business: str = 
         table([
             ["Días trabajados", str(row["days_worked"])],
             ["Horas planificadas", row["planned"]],
-            ["Horas pagables", row["payable"]],
+            ["Horas trabajadas", row["payable"]],
             ["Tardanzas", f"{row['tardies']}" + (f" ({row['tardy_min']} min)" if row["tardy_min"] else "")],
             ["Descuento por tardanzas", row["discount_txt"]],
             ["Horas a pagar", row["to_pay"]],

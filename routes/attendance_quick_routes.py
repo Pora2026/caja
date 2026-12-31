@@ -508,7 +508,16 @@ FORTNIGHT_HTML = """
   .pendbox{border-color:#e6b45b;background:#fff7e0;color:#5c3b00;}
   .pendbox ul{margin:6px 0 0 18px;padding:0;}
   .off{color:#888;text-decoration:line-through;}
-  .q tr.row-lic td{background:#f6f1ff;}
+  .q td.c-est,.q th.c-est{background:#e8f3ff!important;}
+  .q td.c-tar,.q th.c-tar{background:#fdeceb!important;}
+  .q td.c-lic,.q th.c-lic{background:#f3efff!important;}
+  .q td.c-hol,.q th.c-hol{background:#fff0f4!important;}
+  .q td.c-mon,.q th.c-mon{background:#eef7ee!important;}
+  .q td.c-con,.q th.c-con{background:#fff7e0!important;}
+  .q td.c-net,.q th.c-net{background:#d9f0e0!important;font-weight:700;}
+  .q td.c-wrk,.q th.c-wrk{background:#e7f6ec!important;}
+  .q .cl{display:block;font-size:11px;white-space:normal;text-align:left;line-height:1.3;}
+  .q .cl.adv{color:#b54708;font-weight:700;} .q .cl.con{color:#6b4e00;}
   .q td .sub{display:block;font-size:11px;color:#6b3fa0;white-space:normal;}
   .q details summary{cursor:pointer;}
   .q details table{margin-top:4px;font-size:12px;border-collapse:collapse;}
@@ -551,19 +560,19 @@ FORTNIGHT_HTML = """
 </div>{% endif %}
 <table class="q">
   <tr>
-    <th>Empleado</th><th>Días trab.</th><th>Hs planificadas</th><th>Hs estimadas</th><th>Hs pagables</th>
-    <th>Desc. tardanzas</th><th>Hs a pagar</th>
-    <th>Licencias / Vacac. / Inasist.</th><th>Feriados</th>
-    <th>$ x hs</th><th>Bruto</th><th>Consumos / adelantos</th><th>Neto</th>{% if is_admin %}<th>Recibo</th>{% endif %}
+    <th>Empleado</th><th>Días trab.</th><th>Hs planificadas</th><th class="c-est">Hs estimadas</th><th class="c-wrk">Hs trabajadas</th>
+    <th class="c-tar">Desc. tardanzas</th><th>Hs a pagar</th>
+    <th class="c-lic">Licencias / Vacac. / Inasist.</th><th class="c-hol">Feriados</th>
+    <th class="c-mon">$ x hs</th><th class="c-mon">Bruto</th><th class="c-con">Consumos / adelantos</th><th class="c-net">Neto</th><th>Recibo</th>
   </tr>
   {% for r in rows %}
   <tr class="{{ 'row-lic' if r.on_leave else '' }}">
     <td class="emp">{{ r.employee }}</td>
     <td>{{ r.days_worked }}</td>
     <td>{{ r.planned }}</td>
-    <td class="{{ '' if r.est_txt != '00:00' else 'muted' }}">{{ r.est_txt }}</td>
-    <td>{{ r.payable }}</td>
-    <td>{% if r.discount_due %}
+    <td class="c-est {{ '' if r.est_txt != '00:00' else 'muted' }}">{{ r.est_txt }}</td>
+    <td class="c-wrk">{{ r.payable }}</td>
+    <td class="c-tar">{% if r.discount_due %}
       <b class="{{ 'bad' if r.discount_on else 'off' }}" style="font-size:16px;">-{{ r.discount_amount_txt }}</b>
       <span class="sub">{{ r.tardy_txt }}</span>
       {% if is_admin %}<form method="post" action="{{ url_for('attendance_pay_settings') }}" style="margin:0;">
@@ -574,18 +583,18 @@ FORTNIGHT_HTML = """
     {% elif r.tardies %}-<span class="sub" style="color:#b42318;">{{ r.tardy_txt }}</span>
     {% else %}-{% endif %}</td>
     <td class="pay">{{ r.to_pay }}</td>
-    <td>{% if r.lic_all|length > 1 %}<details><summary><b>{{ r.lic_big }}</b> <span class="sub" style="display:inline;">{{ r.lic_all|length }} conceptos</span></summary>
+    <td class="c-lic">{% if r.lic_all|length > 1 %}<details><summary><b>{{ r.lic_big }}</b> <span class="sub" style="display:inline;">{{ r.lic_all|length }} conceptos</span></summary>
       {% for l in r.lic_all %}<span class="sub" style="color:#333;">{{ l.value }} · {{ l.label }}</span>{% endfor %}</details>
     {% elif r.lic_all %}<b style="font-size:15px;">{{ r.lic_all[0].value }}</b><span class="sub">{{ r.lic_all[0].label }}</span>
     {% else %}-{% endif %}</td>
-    <td>{% if r.hol_lines %}{% for l in r.hol_lines %}<span class="sub" style="color:#333;font-size:13px;">{{ l.value }}</span><span class="sub">{{ l.label }}</span>{% endfor %}{% else %}-{% endif %}</td>
-    <td>{{ r.rate_txt }}</td>
-    <td>{{ r.gross|money }}</td>
-    <td>{% if r.cons_items %}<details><summary>{{ r.consumptions|money }}</summary>
+    <td class="c-hol">{% if r.hol_lines %}{% for l in r.hol_lines %}<span class="sub" style="color:#333;font-size:13px;">{{ l.value }}</span><span class="sub">{{ l.label }}</span>{% endfor %}{% else %}-{% endif %}</td>
+    <td class="c-mon">{{ r.rate_txt }}</td>
+    <td class="c-mon">{{ r.gross|money }}</td>
+    <td class="c-con">{% if r.cons_items %}<details><summary><b>{{ r.consumptions|money }}</b>{% for c in r.cons_items[:3] %}{% if 'adelanto' in c.item|lower %}<span class="cl adv">Adelanto {{ c.amount|money }}</span>{% else %}<span class="cl con">{{ c.item }} &middot; {{ c.amount|money }}</span>{% endif %}{% endfor %}{% if r.cons_items|length > 3 %}<span class="cl">+{{ r.cons_items|length - 3 }} m&aacute;s</span>{% endif %}</summary>
       <table>{% for c in r.cons_items %}<tr><td>{{ c.day }}</td><td>{{ c.item }}</td><td>{{ c.amount|money }}</td></tr>{% endfor %}</table>
     </details>{% else %}{{ r.consumptions|money }}{% endif %}</td>
-    <td class="pay">{{ r.net|money }}{% if r.adjust %}<span class="sub">incluye ajuste {{ r.adjust_txt }}</span>{% endif %}{% if r.est_days %}<span class="sub">{{ r.est_days }} d. estimado(s)</span>{% endif %}</td>
-    {% if is_admin %}<td><a href="{{ url_for('attendance_payslip', fin=end, uid=r.uid) }}">PDF</a></td>{% endif %}
+    <td class="c-net">{{ r.net|money }}{% if r.adjust %}<span class="sub">incluye ajuste {{ r.adjust_txt }}</span>{% endif %}{% if r.est_days %}<span class="sub">{{ r.est_days }} d. estimado(s)</span>{% endif %}</td>
+    <td><a href="{{ url_for('attendance_payslip', fin=end, uid=r.uid) }}">PDF</a></td>
   </tr>
   {% endfor %}
 </table>
@@ -611,7 +620,7 @@ FORTNIGHT_HTML = """
 {% endfor %}
 <div class="legend">
   <b>Desc. tardanzas</b>: con 3 tardanzas o más en la quincena se descuenta ½ día (4:35) por cada 3. El admin puede destildar "aplicar" para no descontarlo esa quincena.
-  <b>Hs a pagar</b> = Hs pagables − descuento por tardanzas.
+  <b>Hs a pagar</b> = Hs trabajadas − descuento por tardanzas.
   <b>Feriados</b>: "Paga x2" se trabaja y paga doble; "Feriado común" es medio turno y paga normal; "Cerrado" no se trabaja y paga la jornada del horario de ese día, sin confirmar nada.
   Las tardanzas cuentan desde la hora planificada + 5 min; una tardanza justificada con RP no cuenta.
   Las horas de más se pagan solo si están justificadas.
