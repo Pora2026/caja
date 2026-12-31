@@ -31,4 +31,4 @@ print("2 anios + supervisor:", re.findall(r"\$ 3\.[0-9.]+,[0-9]{2}", html)[:3], 
 pc.post("/asistencia/quincena/valores", data={"action": "raise_add", "raise_date": (today - timedelta(days=60)).isoformat(), "raise_pct": "10"})
 html = pc.get("/asistencia/quincena").get_data(as_text=True)
 print("con 10% de aumento:", re.findall(r"\$ [0-9.]+,[0-9]{2}", html)[:3], "(esperado $ 4.145,57)")
-print("tabla de aumentos:", "10 %" in html)
+print("tabla de aumentos:", "10 %" in pc.get("/asistencia/valores").get_data(as_text=True))

@@ -208,9 +208,9 @@ def register_core_routes(
         </a>
 
         {% if is_admin %}
-        <a class="card" style="--k:#7c3aed;--bg:#f1ebfe" href="{{ url_for('attendance_liquidation') }}">
+        <a class="card" style="--k:#7c3aed;--bg:#f1ebfe" href="{{ url_for('haberes_home') }}">
           <div class="ic">🧾</div><div><p class="t">Liquidación de Haberes</p>
-          <p class="d">Estimar horas por adelantado y controlar diferencias.</p></div><span class="go"></span>
+          <p class="d">Quincena, recibos, estimación de horas, valor hora y aumentos.</p></div><span class="go"></span>
         </a>
         {% endif %}
 

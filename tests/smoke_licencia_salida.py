@@ -1,4 +1,4 @@
-﻿"""Prueba manual: licencia paga por rango y salida que sigue al horario nuevo.
+"""Prueba manual: licencia paga por rango y salida que sigue al horario nuevo.
 
 Uso: definir DATABASE_URL con una base temporal que tenga 'smoke' en el nombre.
 """
@@ -76,7 +76,7 @@ with app.app_context():
 wk = pc.get(f"/asistencia/semana?week={mon}").get_data(as_text=True)
 assert "paternidad" in wk
 q = pc.get("/asistencia/quincena").get_data(as_text=True)
-assert "<th>Licencias</th>" in q and "Paternidad" in q
+assert "Licencias / Vacac. / Inasist." in q and "Paternidad" in q
 
 # 3) Borrar la licencia limpia los dias
 with app.app_context():

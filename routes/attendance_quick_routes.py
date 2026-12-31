@@ -89,7 +89,7 @@ WEEK_HTML = """
   <a class="btn" href="{{ url_for('attendance_week', week=prev_week) }}">&lt; Semana anterior</a>
   <a class="btn" href="{{ url_for('attendance_week', week=this_week) }}">Esta semana</a>
   <a class="btn" href="{{ url_for('attendance_week', week=next_week) }}">Semana siguiente &gt;</a>
-  <a class="btn" href="{{ url_for('attendance_fortnight') }}"><b>Quincena</b></a>
+  <a class="btn" href="{{ url_for('haberes_home') }}"><b>Liquidación de Haberes</b></a>
   <a class="btn" href="{{ url_for('attendance_qr_screen') }}">Pantalla QR</a>
 </div>
 
@@ -298,6 +298,101 @@ QR_SCREEN_HTML = """
 </html>
 """
 
+PAY_VALUES_HTML = """
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Valor Hora / Aumentos</title>
+{{ base_css|safe }}
+<style>
+  body{max-width:1100px;}
+  .q{border-collapse:collapse;}
+  .q th{background:#f4f4f4;padding:8px 6px;font-size:.9em;}
+  .q td{padding:7px 6px;border-bottom:1px solid #e3e3e3;text-align:center;font-size:14px;}
+  .q td.emp{text-align:left;}
+  .legend{font-size:.85em;color:#555;margin:8px 0;}
+</style>
+</head>
+<body>
+{{ tabs|safe }}
+<h2 style="margin:0;">Valor Hora / Aumentos</h2>
+<div class="box" style="margin-top:18px;">
+  <b>Valor hora</b>
+  <div class="legend">$ x hs = valor base vigente × (1 + 1% por año de antigüedad) × 1,20 si es supervisor. Con fecha de ingreso, la antigüedad se calcula sola a la fecha de la quincena.
+    <b>Supervisor</b> también da permiso para cambiar horarios, cargar la asistencia y ver el RRHH de todos.</div>
+  <form method="post" action="{{ url_for('attendance_pay_settings') }}">
+    <input type="hidden" name="fin" value="{{ end }}">
+    Valor base inicial: <input name="base_rate" value="{{ base_rate }}" inputmode="decimal" style="width:90px;">
+    <span class="legend">Vigente en esta quincena (con aumentos): <b>{{ base_now_txt }}</b></span>
+    <table class="q" style="width:auto;margin-top:8px;">
+      <tr><th>Empleado</th><th>Ingreso</th><th>Años (si no hay ingreso)</th><th>Supervisor</th><th>$ x hs</th></tr>
+      {% for p in profiles %}
+      <tr>
+        <td class="emp">{{ p.name }}</td>
+        <td><input type="date" name="hire_{{ p.id }}" value="{{ p.hire }}"></td>
+        <td><input name="years_{{ p.id }}" value="{{ p.years }}" inputmode="numeric" style="width:60px;"></td>
+        <td><input type="checkbox" name="sup_{{ p.id }}" value="1" {% if p.supervisor %}checked{% endif %}></td>
+        <td>{{ p.rate_txt }}</td>
+      </tr>
+      {% endfor %}
+    </table>
+    <button class="btn" type="submit" style="margin-top:8px;">Guardar valores</button>
+  </form>
+  <div style="margin-top:14px;"><b>Aumentos</b>
+    <div class="legend">Cada aumento sube el valor base desde su fecha. Las quincenas anteriores no cambian.</div>
+    <table class="q" style="width:auto;margin-top:6px;">
+      <tr><th>Desde</th><th>Aumento %</th><th></th></tr>
+      {% for x in raises %}
+      <tr><td>{{ x.date }}</td><td>{{ x.percent }} %</td>
+        <td><form method="post" action="{{ url_for('attendance_pay_settings') }}" style="margin:0;">
+          <input type="hidden" name="fin" value="{{ end }}"><input type="hidden" name="action" value="raise_del">
+          <input type="hidden" name="raise_id" value="{{ x.id }}"><button class="btn" type="submit">Borrar</button></form></td></tr>
+      {% endfor %}
+      {% if not raises %}<tr><td colspan="3" class="legend">Todavía no hay aumentos cargados.</td></tr>{% endif %}
+    </table>
+    <form method="post" action="{{ url_for('attendance_pay_settings') }}" style="margin-top:6px;">
+      <input type="hidden" name="fin" value="{{ end }}"><input type="hidden" name="action" value="raise_add">
+      Desde <input type="date" name="raise_date" required>
+      Aumento <input name="raise_pct" inputmode="decimal" style="width:60px;" required> %
+      <button class="btn" type="submit">Agregar aumento</button>
+    </form>
+  </div>
+</div>
+</body>
+</html>
+"""
+
+HABERES_HOME_HTML = """
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Liquidación de Haberes</title>
+{{ base_css|safe }}
+<style>
+  body{max-width:900px;}
+  .hb-cards{display:grid;grid-template-columns:repeat(auto-fit,minmax(240px,1fr));gap:14px;margin-top:14px;}
+  .hb-c{display:block;padding:18px;border-radius:14px;border:1px solid #ddd;background:#fff;color:#222;text-decoration:none;}
+  .hb-c b{font-size:19px;display:block;margin-bottom:6px;}
+  .hb-c span{color:#555;font-size:14px;}
+  .hb-badge{background:#b42318;color:#fff;border-radius:10px;padding:1px 8px;font-size:13px;margin-left:6px;}
+</style>
+</head>
+<body>
+{{ tabs|safe }}
+<h2 style="margin:0;">Liquidación de Haberes</h2>
+<div class="hb-cards">
+  <a class="hb-c" href="{{ url_for('attendance_fortnight', fin=end) }}"><b>Quincena</b><span>Horas, descuentos, neto y recibos PDF de cada uno.</span></a>
+  <a class="hb-c" href="{{ url_for('attendance_liquidation', fin=end) }}"><b>Estimación de Horas{% if alerts %}<span class="hb-badge">{{ alerts }}</span>{% endif %}</b><span>Estimar días que faltan y controlar contra lo real.</span></a>
+  <a class="hb-c" href="{{ url_for('attendance_pay_values', fin=end) }}"><b>Valor Hora / Aumentos</b><span>Valor base, antigüedad, supervisor y aumentos.</span></a>
+</div>
+</body>
+</html>
+"""
+
 LIQ_HTML = """
 <!doctype html>
 <html lang="es">
@@ -334,12 +429,11 @@ LIQ_HTML = """
 </head>
 <body>
 <h2 style="margin:0;">Liquidación de Haberes</h2>
-<a class="lq-btn lq-btn2" style="margin-top:8px;" href="{{ urls.back }}">&larr; Volver</a>
+{% if tabs %}{{ tabs|safe }}{% else %}<a class="lq-btn lq-btn2" style="margin-top:8px;" href="{{ urls.back }}">&larr; Volver</a>{% endif %}
 <div class="lq-nav">
   <a class="lq-btn lq-btn2" href="{{ urls.prev }}">&lt;</a>
   <b>Quincena del {{ start_txt }} al {{ end_txt }}</b>
   <a class="lq-btn lq-btn2" href="{{ urls.next }}">&gt;</a>
-  {% if mode == 'pc' %}<a class="lq-btn lq-btn2" href="{{ urls.quincena }}">Ver quincena y recibos</a>{% endif %}
 </div>
 
 {% if msg %}<div class="lq-box lq-ok">{{ msg }}</div>{% endif %}
@@ -421,21 +515,31 @@ FORTNIGHT_HTML = """
   .q details td{padding:2px 6px;border:0;text-align:left;}
   .nav{display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin:10px 0;}
   .legend{font-size:.85em;color:#555;margin:8px 0;}
+  .qc{width:100%;border-collapse:separate;border-spacing:4px;table-layout:fixed;margin:6px 0 10px;}
+  .qc th{font-size:12px;color:#555;text-align:center;}
+  .qc td{border:1px solid #ddd;border-radius:6px;padding:4px;vertical-align:top;height:74px;font-size:12px;text-align:center;white-space:normal;background:#fff;}
+  .qc .h{font-size:15px;font-weight:700;}
+  .qc .s{font-size:11px;color:#444;}
+  .qk{display:inline-block;padding:2px 8px;border-radius:6px;margin:2px 6px 2px 0;font-size:12px;border:1px solid #ddd;}
+  .k-ok{background:#e7f6ec!important;} .k-tardy{background:#fde8e6!important;} .k-lic{background:#efe7fb!important;}
+  .k-hol{background:#ffe3ec!important;} .k-abs{background:#f4d6d2!important;} .k-pend{background:#fff4d6!important;}
+  .k-off{background:#f2f2f2!important;color:#888;} .k-future{background:#fff;} .k-est{background:#e0f0ff!important;}
   .back{display:inline-block;margin:6px 0 4px;padding:8px 14px;font-size:16px;font-weight:700;border:1px solid #bbb;border-radius:8px;background:#f4f4f4;color:#222;text-decoration:none;}
 </style>
 </head>
 <body>
+{% if is_admin %}{{ tabs|safe }}{% endif %}
 <div class="top">
   <div>
     <h2 style="margin:0;">Quincena del {{ start_txt }} al {{ end_txt }} · pago sábado {{ end_txt }}</h2>
-    <a class="back" href="{{ url_for('asistencia') }}">&larr; Volver a asistencia</a><div class="muted"><a href="{{ url_for('attendance_week', week=start) }}">Carga semanal</a></div>
+    {% if not is_admin %}<a class="back" href="{{ url_for('asistencia') }}">&larr; Volver a asistencia</a>{% endif %}
+    <div class="muted"><a href="{{ url_for('attendance_week', week=start) }}">Carga semanal</a></div>
   </div>
 </div>
 <div class="nav">
   <a class="btn" href="{{ url_for('attendance_fortnight', fin=prev_end) }}">&lt; Quincena anterior</a>
   <a class="btn" href="{{ url_for('attendance_fortnight') }}">Actual</a>
   <a class="btn" href="{{ url_for('attendance_fortnight', fin=next_end) }}">Quincena siguiente &gt;</a>
-  {% if is_admin %}<a class="btn" href="{{ url_for('attendance_liquidation', fin=end) }}"><b>Liquidación de Haberes</b></a>{% endif %}
 </div>
 {% if is_admin and rows %}<div style="margin:6px 0;"><a class="btn" href="{{ url_for('attendance_payslips_zip', fin=end) }}">Descargar todos los recibos (ZIP)</a>
   <span class="legend">Un PDF por persona, con el detalle de horas, licencias y consumos.</span></div>{% endif %}
@@ -447,9 +551,9 @@ FORTNIGHT_HTML = """
 </div>{% endif %}
 <table class="q">
   <tr>
-    <th>Empleado</th><th>Días trab.</th><th>Hs planificadas</th><th>Hs pagables</th>
-    <th>Tardanzas</th><th>Desc. tardanzas</th><th>Hs a pagar</th>
-    <th>Licencias</th><th>Vacac.</th><th>Inasist.</th><th>Feriados</th>
+    <th>Empleado</th><th>Días trab.</th><th>Hs planificadas</th><th>Hs estimadas</th><th>Hs pagables</th>
+    <th>Desc. tardanzas</th><th>Hs a pagar</th>
+    <th>Licencias / Vacac. / Inasist.</th><th>Feriados</th>
     <th>$ x hs</th><th>Bruto</th><th>Consumos / adelantos</th><th>Neto</th>{% if is_admin %}<th>Recibo</th>{% endif %}
   </tr>
   {% for r in rows %}
@@ -457,20 +561,23 @@ FORTNIGHT_HTML = """
     <td class="emp">{{ r.employee }}</td>
     <td>{{ r.days_worked }}</td>
     <td>{{ r.planned }}</td>
+    <td class="{{ '' if r.est_txt != '00:00' else 'muted' }}">{{ r.est_txt }}</td>
     <td>{{ r.payable }}</td>
-    <td class="{{ 'bad' if r.tardies else '' }}">{{ r.tardies }}{% if r.tardy_min %} ({{ r.tardy_min }} min){% endif %}</td>
     <td>{% if r.discount_due %}
-      <span class="{{ 'bad' if r.discount_on else 'off' }}">−{{ r.discount_due_txt }}</span>
+      <b class="{{ 'bad' if r.discount_on else 'off' }}" style="font-size:16px;">-{{ r.discount_amount_txt }}</b>
+      <span class="sub">{{ r.tardy_txt }}</span>
       {% if is_admin %}<form method="post" action="{{ url_for('attendance_pay_settings') }}" style="margin:0;">
         <input type="hidden" name="fin" value="{{ end }}"><input type="hidden" name="action" value="disc_toggle">
         <input type="hidden" name="uid" value="{{ r.uid }}">
         <label style="font-size:12px;"><input type="checkbox" onchange="this.form.submit()" {% if r.discount_on %}checked{% endif %}> aplicar</label>
       </form>{% elif not r.discount_on %}<div style="font-size:12px;">no se aplica</div>{% endif %}
+    {% elif r.tardies %}-<span class="sub" style="color:#b42318;">{{ r.tardy_txt }}</span>
     {% else %}-{% endif %}</td>
     <td class="pay">{{ r.to_pay }}</td>
-    <td>{% if r.lic_lines %}{% for l in r.lic_lines %}<span class="sub" style="color:#333;font-size:13px;">{{ l.value }}</span><span class="sub">{{ l.label }}</span>{% endfor %}{% else %}-{% endif %}</td>
-    <td>{{ r.vacation }}</td>
-    <td class="{{ 'bad' if r.absences else '' }}">{{ r.absences }}</td>
+    <td>{% if r.lic_all|length > 1 %}<details><summary><b>{{ r.lic_big }}</b> <span class="sub" style="display:inline;">{{ r.lic_all|length }} conceptos</span></summary>
+      {% for l in r.lic_all %}<span class="sub" style="color:#333;">{{ l.value }} · {{ l.label }}</span>{% endfor %}</details>
+    {% elif r.lic_all %}<b style="font-size:15px;">{{ r.lic_all[0].value }}</b><span class="sub">{{ r.lic_all[0].label }}</span>
+    {% else %}-{% endif %}</td>
     <td>{% if r.hol_lines %}{% for l in r.hol_lines %}<span class="sub" style="color:#333;font-size:13px;">{{ l.value }}</span><span class="sub">{{ l.label }}</span>{% endfor %}{% else %}-{% endif %}</td>
     <td>{{ r.rate_txt }}</td>
     <td>{{ r.gross|money }}</td>
@@ -482,50 +589,26 @@ FORTNIGHT_HTML = """
   </tr>
   {% endfor %}
 </table>
-{% if is_admin %}
-<div class="box" style="margin-top:18px;">
-  <b>Valor hora</b>
-  <div class="legend">$ x hs = valor base vigente × (1 + 1% por año de antigüedad) × 1,20 si es supervisor. Con fecha de ingreso, la antigüedad se calcula sola a la fecha de la quincena.
-    <b>Supervisor</b> también da permiso para cambiar horarios, cargar la asistencia y ver el RRHH de todos.</div>
-  <form method="post" action="{{ url_for('attendance_pay_settings') }}">
-    <input type="hidden" name="fin" value="{{ end }}">
-    Valor base inicial: <input name="base_rate" value="{{ base_rate }}" inputmode="decimal" style="width:90px;">
-    <span class="legend">Vigente en esta quincena (con aumentos): <b>{{ base_now_txt }}</b></span>
-    <table class="q" style="width:auto;margin-top:8px;">
-      <tr><th>Empleado</th><th>Ingreso</th><th>Años (si no hay ingreso)</th><th>Supervisor</th><th>$ x hs</th></tr>
-      {% for p in profiles %}
-      <tr>
-        <td class="emp">{{ p.name }}</td>
-        <td><input type="date" name="hire_{{ p.id }}" value="{{ p.hire }}"></td>
-        <td><input name="years_{{ p.id }}" value="{{ p.years }}" inputmode="numeric" style="width:60px;"></td>
-        <td><input type="checkbox" name="sup_{{ p.id }}" value="1" {% if p.supervisor %}checked{% endif %}></td>
-        <td>{{ p.rate_txt }}</td>
-      </tr>
-      {% endfor %}
-    </table>
-    <button class="btn" type="submit" style="margin-top:8px;">Guardar valores</button>
-  </form>
-  <div style="margin-top:14px;"><b>Aumentos</b>
-    <div class="legend">Cada aumento sube el valor base desde su fecha. Las quincenas anteriores no cambian.</div>
-    <table class="q" style="width:auto;margin-top:6px;">
-      <tr><th>Desde</th><th>Aumento %</th><th></th></tr>
-      {% for x in raises %}
-      <tr><td>{{ x.date }}</td><td>{{ x.percent }} %</td>
-        <td><form method="post" action="{{ url_for('attendance_pay_settings') }}" style="margin:0;">
-          <input type="hidden" name="fin" value="{{ end }}"><input type="hidden" name="action" value="raise_del">
-          <input type="hidden" name="raise_id" value="{{ x.id }}"><button class="btn" type="submit">Borrar</button></form></td></tr>
-      {% endfor %}
-      {% if not raises %}<tr><td colspan="3" class="legend">Todavía no hay aumentos cargados.</td></tr>{% endif %}
-    </table>
-    <form method="post" action="{{ url_for('attendance_pay_settings') }}" style="margin-top:6px;">
-      <input type="hidden" name="fin" value="{{ end }}"><input type="hidden" name="action" value="raise_add">
-      Desde <input type="date" name="raise_date" required>
-      Aumento <input name="raise_pct" inputmode="decimal" style="width:60px;" required> %
-      <button class="btn" type="submit">Agregar aumento</button>
-    </form>
-  </div>
+<h3 style="margin:22px 0 4px;">Quincena de cada uno</h3>
+<div class="legend">
+  <span class="qk k-ok">Trabajado</span><span class="qk k-tardy">Llegó tarde</span><span class="qk k-lic">Licencia o vacaciones</span>
+  <span class="qk k-abs">Inasistencia</span><span class="qk k-hol">Feriado</span><span class="qk k-est">Estimado</span>
+  <span class="qk k-pend">Sin confirmar</span><span class="qk k-off">Franco</span>
 </div>
-{% endif %}
+{% for r in rows %}
+<details class="box" open style="margin:8px 0;">
+  <summary><b>{{ r.employee }}</b> <span class="muted">· {{ r.to_pay }} a pagar · neto {{ r.net|money }}</span></summary>
+  <table class="qc">
+    <tr><th>Lun</th><th>Mar</th><th>Mié</th><th>Jue</th><th>Vie</th><th>Sáb</th></tr>
+    {% for wk in r.calendar|batch(6) %}<tr>{% for c in wk %}
+      <td class="k-{{ c.kind or 'future' }}"><b>{{ c.date.strftime('%d/%m') }}</b>
+        {% if c.hours %}<div class="h">{{ c.hours }}</div>{% endif %}
+        {% if c.times %}<div class="s" style="color:#666;">{{ c.times }}</div>{% endif %}
+        {% for t in c.tags %}<div class="s">{{ t }}</div>{% endfor %}</td>
+    {% endfor %}</tr>{% endfor %}
+  </table>
+</details>
+{% endfor %}
 <div class="legend">
   <b>Desc. tardanzas</b>: con 3 tardanzas o más en la quincena se descuenta ½ día (4:35) por cada 3. El admin puede destildar "aplicar" para no descontarlo esa quincena.
   <b>Hs a pagar</b> = Hs pagables − descuento por tardanzas.
@@ -1719,6 +1802,7 @@ def register_attendance_quick_routes(
             worked_days = rp = sick = exam = leave = absences = holiday_days = pending = vacation = 0
             consumptions = 0
             est_days = 0
+            est_total = 0
             tardies = 0
             pending_days = []
             cons_items = []
@@ -1739,6 +1823,7 @@ def register_attendance_quick_routes(
                     # Dia liquidado por adelantado: se paga lo estimado; la diferencia y los
                     # consumos reales se ajustan en la quincena siguiente.
                     payable += est_min
+                    est_total += est_min
                     if est_min > 0:
                         worked_days += 1
                     est_days += 1
@@ -1844,6 +1929,16 @@ def register_attendance_quick_routes(
             to_pay_min = max(0, payable - discount)
             rate = _rate(base, profiles.get(u.id), _years_at(profiles.get(u.id), hires.get(u.id), end))
             gross = int(round(to_pay_min / 60 * rate))
+            tardy_txt = (f"{tardies} tardanza{'s' if tardies != 1 else ''} ({tardy_min} min)" if tardies else "")
+            lic_all = (
+                ([{"value": f"{vacation} d", "label": "Vacaciones"}] if vacation else [])
+                + ([{"value": f"{absences} d", "label": "Inasistencia"}] if absences else [])
+                + ([{"value": svc.fmt_minutes(rp), "label": "Razones particulares"}] if rp else [])
+                + ([{"value": svc.fmt_minutes(sick), "label": "Enfermedad"}] if sick else [])
+                + ([{"value": f"{exam} d", "label": "Examen"}] if exam else [])
+                + [{"value": f"{n} d", "label": why.capitalize()} for why, n in leave_by_reason.items()]
+            )
+            lic_days = vacation + absences + exam + sum(leave_by_reason.values())
             adjust_items = _prev_adjustments(u, start, end)
             adjust = sum(int(a["amount"]) for a in adjust_items)
             pending_total += pending
@@ -1888,6 +1983,11 @@ def register_attendance_quick_routes(
                 "consumptions": consumptions,
                 "net": gross - consumptions + adjust,
                 "adjust": adjust,
+                "est_txt": svc.fmt_minutes(est_total),
+                "discount_amount_txt": _money_txt(discount_due / 60 * rate) if discount_due else "",
+                "tardy_txt": tardy_txt,
+                "lic_all": lic_all,
+                "lic_big": (f"{lic_days} d" if lic_days else "ver"),
                 "adjust_txt": _signed_money(adjust) if adjust else "",
                 "adjust_items": adjust_items,
                 "est_days": est_days,
@@ -1901,6 +2001,67 @@ def register_attendance_quick_routes(
         except ValueError:
             ref = local_today()
         return fortnight_for(ref)
+
+    def _haberes_tabs(active: str, end: date) -> str:
+        items = (("q", "Quincena", url_for("attendance_fortnight", fin=end.isoformat())),
+                 ("e", "Estimación de Horas", url_for("attendance_liquidation", fin=end.isoformat())),
+                 ("v", "Valor Hora / Aumentos", url_for("attendance_pay_values", fin=end.isoformat())))
+        links = "".join(
+            f'<a class="hb-t{" on" if k == active else ""}" href="{href}">{label}</a>' for k, label, href in items)
+        return (
+            "<style>.hb-bar{display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin:6px 0 10px;}"
+            ".hb-t{padding:9px 14px;border:1px solid #bbb;border-radius:8px;background:#f4f4f4;color:#222;"
+            "text-decoration:none;font-weight:600;}.hb-t.on{background:#5a2ca0;border-color:#5a2ca0;color:#fff;}"
+            ".hb-h{font-size:13px;color:#555;margin-right:6px;}</style>"
+            f'<div class="hb-bar"><a class="hb-h" href="{url_for("home")}">&larr; Inicio</a>'
+            f'<b class="hb-h">Liquidación de Haberes:</b>{links}</div>'
+        )
+
+    @app.route("/haberes", endpoint="haberes_home")
+    @login_required
+    def haberes_home():
+        me = current_user() if current_user else None
+        if not me or me.role != "admin":
+            return redirect(url_for("attendance_fortnight"))
+        end = fortnight_for(local_today())[1]
+        try:
+            alerts = _alert_count()
+        except Exception:  # noqa: BLE001
+            alerts = 0
+        return render_template_string(HABERES_HOME_HTML, base_css=BASE_CSS, end=end.isoformat(), alerts=alerts,
+                                      tabs=_haberes_tabs("", end))
+
+    @app.route("/asistencia/valores", endpoint="attendance_pay_values")
+    @login_required
+    def attendance_pay_values():
+        me = current_user() if current_user else None
+        if not me or me.role != "admin":
+            return Response("Solo administradores.", status=403)
+        _start, end = _fortnight_period()
+        users = svc.collaborators(include_inactive=False)
+        raw_base = _base_rate(date(1900, 1, 1))
+        base = _base_rate(end)
+        profiles = _profiles()
+        hires = _hire_dates()
+        profile_rows = [{
+            "id": u.id,
+            "name": u.username,
+            "hire": hires[u.id].isoformat() if u.id in hires else "",
+            "years": _years_at(profiles.get(u.id), hires.get(u.id), end),
+            "supervisor": bool(getattr(profiles.get(u.id), "is_supervisor", False)),
+            "rate_txt": _money_txt(_rate(
+                base, profiles.get(u.id), _years_at(profiles.get(u.id), hires.get(u.id), end))),
+        } for u in users]
+        raises = [{
+            "id": x.id,
+            "date": x.effective.strftime("%d/%m/%Y"),
+            "percent": f"{x.percent:g}",
+        } for x in PayRaise.query.order_by(PayRaise.effective.asc()).all()]
+        return render_template_string(
+            PAY_VALUES_HTML, base_css=BASE_CSS, end=end.isoformat(), tabs=_haberes_tabs("v", end),
+            base_rate=(f"{raw_base:.2f}".rstrip("0").rstrip(".")), base_now_txt=_money_txt(base),
+            profiles=profile_rows, raises=raises,
+        )
 
     @app.route("/asistencia/quincena")
     @login_required
@@ -1916,25 +2077,6 @@ def register_attendance_quick_routes(
             users = [u for u in users if me and u.id == me.id]
         rows, pending_total = _fortnight_rows(users, start, end, today)
 
-        raw_base = _base_rate(date(1900, 1, 1))
-        base = _base_rate(end)
-        profiles = _profiles()
-        hires = _hire_dates()
-        profile_rows = [{
-            "id": u.id,
-            "name": u.username,
-            "hire": hires[u.id].isoformat() if u.id in hires else "",
-            "years": _years_at(profiles.get(u.id), hires.get(u.id), end),
-            "supervisor": bool(getattr(profiles.get(u.id), "is_supervisor", False)),
-            "rate_txt": _money_txt(_rate(
-                base, profiles.get(u.id), _years_at(profiles.get(u.id), hires.get(u.id), end))),
-        } for u in users] if is_admin else []
-        raises = [{
-            "id": x.id,
-            "date": x.effective.strftime("%d/%m/%Y"),
-            "percent": f"{x.percent:g}",
-        } for x in PayRaise.query.order_by(PayRaise.effective.asc()).all()] if is_admin else []
-
         return render_template_string(
             FORTNIGHT_HTML,
             base_css=BASE_CSS,
@@ -1947,10 +2089,7 @@ def register_attendance_quick_routes(
             rows=rows,
             pending_total=pending_total,
             is_admin=is_admin,
-            base_rate=(f"{raw_base:.2f}".rstrip("0").rstrip(".")),
-            base_now_txt=_money_txt(base),
-            profiles=profile_rows,
-            raises=raises,
+            tabs=_haberes_tabs("q", end) if is_admin else "",
         )
 
     # ------------------------------------------------------------------
@@ -2039,6 +2178,7 @@ def register_attendance_quick_routes(
             LIQ_HTML,
             base_css=MOBILE_BASE_CSS if mode == "m" else BASE_CSS,
             mode=mode, urls=urls, grid=grid, control=control, alerts=alerts,
+            tabs=(_haberes_tabs("e", end) if mode == "pc" else ""),
             start_txt=start.strftime("%d/%m/%Y"), end_txt=end.strftime("%d/%m/%Y"),
             msg=(request.args.get("msg") or "")[:300], err=(request.args.get("err") or "")[:600],
         )
@@ -2205,23 +2345,23 @@ def register_attendance_quick_routes(
                 if not -50 <= pct <= 500 or pct == 0:
                     raise ValueError
             except ValueError:
-                return redirect(url_for("attendance_fortnight", fin=fin))
+                return redirect(url_for("attendance_pay_values", fin=fin))
             db.session.add(PayRaise(effective=eff, percent=pct))
             db.session.commit()
-            return redirect(url_for("attendance_fortnight", fin=fin))
+            return redirect(url_for("attendance_pay_values", fin=fin))
         if action == "raise_del":
             rz = db.session.get(PayRaise, int(request.form.get("raise_id") or 0))
             if rz is not None:
                 db.session.delete(rz)
                 db.session.commit()
-            return redirect(url_for("attendance_fortnight", fin=fin))
+            return redirect(url_for("attendance_pay_values", fin=fin))
         raw = (request.form.get("base_rate") or "").strip().replace(",", ".")
         try:
             base = float(raw)
             if base <= 0:
                 raise ValueError
         except ValueError:
-            return redirect(url_for("attendance_fortnight", fin=fin))
+            return redirect(url_for("attendance_pay_values", fin=fin))
         s = db.session.get(PaySetting, "hour_rate_base")
         if s is None:
             db.session.add(PaySetting(key="hour_rate_base", value=str(base)))
@@ -2254,7 +2394,7 @@ def register_attendance_quick_routes(
                 p.seniority_years = years
                 p.is_supervisor = sup
         db.session.commit()
-        return redirect(url_for("attendance_fortnight", fin=fin))
+        return redirect(url_for("attendance_pay_values", fin=fin))
 
     @app.route("/m/quincena")
     @mobile_login_required

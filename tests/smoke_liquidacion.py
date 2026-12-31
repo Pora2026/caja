@@ -82,6 +82,21 @@ assert "Saldado" in page and "Pasar a la próxima quincena" in page
 c.post(f"/asistencia/liquidacion/saldar?fin={end}", data={"id": eid, "action": "reopen"})
 assert "incluye ajuste" in c.get(f"/asistencia/quincena?fin={nxt}").get_data(as_text=True)
 
+# 6b) estructura de Haberes: hub, valor hora aparte, columnas unificadas, calendario por persona
+hub = c.get("/haberes").get_data(as_text=True)
+assert "Estimación de Horas" in hub and "Valor Hora / Aumentos" in hub and "Quincena" in hub
+vals = c.get(f"/asistencia/valores?fin={end}")
+assert vals.status_code == 200 and "Valor base inicial" in vals.get_data(as_text=True)
+h3 = c.get(f"/asistencia/quincena?fin={end}").get_data(as_text=True)
+assert "Valor base inicial" not in h3, "el valor hora ya no va en la quincena"
+assert "Licencias / Vacac. / Inasist." in h3 and "Hs estimadas" in h3
+assert "<th>Tardanzas</th>" not in h3 and "<th>Vacac.</th>" not in h3
+assert "Quincena de cada uno" in h3 and 'class="qc"' in h3
+r = c.post("/asistencia/quincena/valores", data={"fin": end.isoformat(), "action": "raise_add",
+                                                 "raise_date": end.isoformat(), "raise_pct": "5"})
+assert "/asistencia/valores" in r.headers["Location"], "el aumento vuelve a Valor Hora / Aumentos"
+assert "5 %" in c.get(f"/asistencia/valores?fin={end}").get_data(as_text=True)
+
 # 7) un colaborador no entra
 with c.session_transaction() as s:
     s["user_id"] = uid

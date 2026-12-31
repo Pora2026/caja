@@ -459,7 +459,7 @@ ASISTENCIA_HTML = """
   {% endif %}
   <div class="main-actions">
     <a class="btn" href="{{ url_for('attendance_week', week=d) }}"><b>Carga semanal</b></a>
-    <a class="btn" href="{{ url_for('attendance_fortnight') }}">Quincena</a>
+    <a class="btn" href="{{ url_for('haberes_home') }}">Liquidación de Haberes</a>
     <a class="btn" href="{{ url_for('attendance_qr_screen') }}">Pantalla QR</a>
     {% if can_manage %}
     <a class="btn" href="{{ url_for('attendance_weekly_schedule', week=d) }}">Horarios semanales</a>

@@ -62,12 +62,12 @@ assert "3.769" in r and "3.768,70" not in r, "valor hora sin redondear"
 assert "aplicar" not in r, "con 2 tardanzas no hay descuento"
 tardy_days(3)
 h, r = row_html()
-assert "−04:35" in r and "checked" in r, r
+assert "3 tardanzas" in r and "checked" in r, r
 c.post("/asistencia/quincena/valores", data={"fin": end.isoformat(), "action": "disc_toggle", "uid": uid})
 h, r = row_html()
 assert 'class="off"' in r and "checked" not in r, r
 print("sin confirmar:", re.findall(r"<li>[^<]*</li>", h)[:2])
-assert "<th>Licencias</th>" in h and "<th>Enfermedad</th>" not in h
+assert "Licencias / Vacac. / Inasist." in h and "<th>Enfermedad</th>" not in h
 
 # Licencia paga + consumo: fila tenue, motivo bajo el numero y detalle desplegable
 with app.app_context():
