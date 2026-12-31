@@ -821,27 +821,59 @@ M_MENU_HTML = """
     {# ---------------- INICIO ---------------- #}
     <section class="tab" id="t-inicio" data-title="🏠 Inicio">
       {% if u.role == 'user' %}
-        <div class="sec">Hoy</div>
-        <div class="tiles"><a class="tile wide" style="--k:#16a34a" href="{{ url_for('m_attendance') }}"><i>📱</i>Marcar asistencia<small>entrada y salida</small></a></div>
+        <div class="tiles"><a class="tile wide" style="--k:#16a34a" href="{{ url_for('m_attendance') }}"><i>🕒</i>Marcar asistencia<small>entrada y salida</small></a></div>
       {% endif %}
+
+      {% set has_pend = (show_stock and st) or (is_manager and cons_pending) or (u.role == 'admin' and pending) or (u.role == 'admin' and pay_alerts) %}
+      {% if has_pend %}
       <div class="sec">Pendiente</div>
       {% if show_stock and st %}
-        <a class="todo {{ 'ok' if st.production else '' }}" href="{{ url_for('m_stock') }}"><i>{{ '✅' if st.production else '➕' }}</i>
+        <a class="todo {{ 'ok' if st.production else '' }}" href="{{ url_for('m_stock') }}"><i>{{ '✅' if st.production else '🥐' }}</i>
           <div>Producción de hoy<small>{% if st.production %}{{ st.production }} carga(s){% else %}todavía no se cargó nada{% endif %}</small></div></a>
-        <a class="todo ok" href="{{ url_for('m_waste') }}"><i>🔥</i>
+        <a class="todo ok" href="{{ url_for('m_waste') }}"><i>🗑</i>
           <div>Merma de hoy<small>{% if st.waste %}{{ st.waste }} carga(s){% else %}sin merma: cargá solo si hubo{% endif %}</small></div></a>
-        <a class="todo {{ 'ok' if st.count_done else 'warn' }}" href="{{ url_for('m_count') }}"><i>{{ '✅' if st.count_done else '📦' }}</i>
+        <a class="todo {{ 'ok' if st.count_done else 'warn' }}" href="{{ url_for('m_count') }}"><i>{{ '✅' if st.count_done else '📋' }}</i>
           <div>Conteo semanal<small>{% if st.count_done %}listo esta semana{% else %}faltan {{ st.count_missing }} insumo(s), hasta el {{ st.week_end }}{% endif %}</small></div></a>
       {% endif %}
       {% if is_manager and cons_pending %}
-        <a class="todo warn" href="{{ url_for('m_consumptions_admin') }}"><i>🍽️</i><div>Consumos para aprobar<small>{{ cons_pending }} pendiente(s)</small></div></a>
+        <a class="todo warn" href="{{ url_for('m_consumptions_admin') }}"><i>🍽</i><div>Consumos para aprobar<small>{{ cons_pending }} pendiente(s)</small></div></a>
       {% endif %}
       {% if u.role == 'admin' and pending %}
         <a class="todo warn" href="{{ url_for('m_adv_admin') }}"><i>💸</i><div>Adelantos para aprobar<small>{{ pending }} pendiente(s)</small></div></a>
       {% endif %}
-      {% if not show_stock and not (is_manager and cons_pending) and not (u.role == 'admin' and pending) %}
-        <div class="muted">Nada pendiente. 👌</div>
+      {% if u.role == 'admin' and pay_alerts %}
+        <a class="todo warn" href="{{ url_for('m_liquidation') }}"><i>🧾</i><div>Liquidación con diferencias<small>{{ pay_alerts }} por revisar</small></div></a>
       {% endif %}
+      {% endif %}
+
+      <div class="sec">Mis opciones</div>
+      <div class="tiles">
+        {% if u.role == 'admin' %}
+        <a class="tile" style="--k:#16a34a" href="{{ url_for('caja_index') }}"><i>💵</i>Panel de Caja<small>turnos y ventas</small></a>
+        <a class="tile" style="--k:#0ea5e9" href="{{ url_for('m_pora_day') }}"><i>💼</i>Cargar el día<small>en PORÁ</small></a>
+        <a class="tile" style="--k:#7c3aed" href="{{ url_for('m_liquidation') }}"><i>🧾</i>Liquidación<small>de haberes</small>{% if pay_alerts %}<span class="badge">{{ pay_alerts }}</span>{% endif %}</a>
+        <a class="tile" style="--k:#db2777" href="{{ url_for('m_adv_admin') }}"><i>💸</i>Adelantos<small>para aprobar</small>{% if pending %}<span class="badge">{{ pending }}</span>{% endif %}</a>
+        {% endif %}
+        {% if is_manager %}
+        <a class="tile" style="--k:#db2777" href="{{ url_for('m_consumptions_admin') }}"><i>✅</i>Consumos<small>para aprobar</small>{% if cons_pending %}<span class="badge">{{ cons_pending }}</span>{% endif %}</a>
+        {% endif %}
+        {% if show_stock %}
+        <a class="tile" style="--k:#d9822b" href="{{ url_for('m_stock') }}"><i>🥐</i>Producción<small>cargar</small></a>
+        <a class="tile" style="--k:#d9822b" href="{{ url_for('m_waste') }}"><i>🗑</i>Merma<small>horno y mostrador</small></a>
+        <a class="tile" style="--k:#d9822b" href="{{ url_for('m_count') }}"><i>📋</i>Conteo<small>de stock</small></a>
+        {% endif %}
+        {% if u.role == 'user' %}
+        <a class="tile" style="--k:#8b5cf6" href="{{ url_for('m_my_hours') }}"><i>⏱</i>Mis horas<small>de la semana</small></a>
+        <a class="tile" style="--k:#8b5cf6" href="{{ url_for('m_my_fortnight') }}"><i>💰</i>Mi quincena<small>horas y neto</small></a>
+        <a class="tile" style="--k:#8b5cf6" href="{{ url_for('m_my_payslip') }}"><i>📄</i>Mi recibo<small>PDF</small></a>
+        <a class="tile" style="--k:#8b5cf6" href="{{ url_for('m_consumptions') }}"><i>🍽</i>Cargar consumo<small>a cuenta</small></a>
+        {% endif %}
+        <a class="tile" style="--k:#8b5cf6" href="{{ url_for('m_adv_new') }}"><i>💵</i>Pedir adelanto</a>
+        <a class="tile" style="--k:#8b5cf6" href="{{ url_for('m_adv_history') }}"><i>🗂</i>Mis adelantos<small>historial</small></a>
+        <a class="tile" style="--k:#8b5cf6" href="{{ url_for('m_rrhh') }}"><i>👤</i>RRHH<small>datos y licencias</small></a>
+      </div>
+
+      {% if not has_pend %}<div class="muted" style="margin-top:12px;">Nada pendiente. 👍</div>{% endif %}
 
       <details id="install-help" class="muted" style="display:none;margin-top:14px;border:1px dashed rgba(255,255,255,.25);border-radius:14px;padding:10px 12px;">
         <summary style="cursor:pointer;font-size:14px;color:#fff;">📲 Instalar PORA en este celular</summary>
