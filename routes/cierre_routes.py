@@ -293,21 +293,29 @@ def register_cierre_routes(app, *, login_required, current_user, Shift, ShiftClo
                 real_cash = rows.get("EFECTIVO", {}).get("real")
                 real_mp = rows.get("MP", {}).get("real")
                 why = "; ".join(v for v in _json.loads(au.reasons_json or "{}").values() if v)
+            retiro = None
+            if cl is not None:
+                retiro = int(cl.withdrawn_cash if cl.withdrawn_cash is not None else (s.sales_cash or 0))
+            if real_cash is None and cl is not None and cl.ending_cash is not None:
+                real_cash = retiro + int(cl.ending_cash)   # cierre viejo: lo retirado + lo que quedo
+            if real_mp is None and s.status == "CLOSED":
+                real_mp = int(s.sales_mp or 0)
             dif = (real_cash - expected) if real_cash is not None else None
             mp_dif = (real_mp - (qr + tr + oth)) if real_mp is not None else None
             end = int(cl.ending_cash) if cl is not None and cl.ending_cash is not None else None
             if s.status != "CLOSED":
                 findings.append(f"{name}: el turno sigue abierto.")
-            elif au is None:
-                findings.append(f"{name}: cerrado sin detalle de auditoria (cierre viejo o hecho por otra via).")
+            elif cl is None:
+                findings.append(f"{name}: cerrado sin registro de cierre.")
             if prev_end is not None and opening != prev_end:
                 findings.append(f"{name}: abrio con {money(opening)} y el turno anterior dejo {money(prev_end)} "
                                 f"(salto de {money(opening - prev_end)}).")
             if dif:
-                findings.append(f"{name}: efectivo {'sobra' if dif > 0 else 'falta'} {money(abs(dif))}.")
+                findings.append(f"{name}: en efectivo {'sobra' if dif > 0 else 'falta'} {money(abs(dif))}. "
+                                f"Esperaba {money(expected)} y hay {money(real_cash)} (retiro {money(retiro)} + queda {money(end)}).")
             if mp_dif:
-                findings.append(f"{name}: MP {'sobra' if mp_dif > 0 else 'falta'} {money(abs(mp_dif))} "
-                                f"(pantalla QR {money(qr)} + transf. {money(tr)}).")
+                findings.append(f"{name}: en Mercado Pago {'sobra' if mp_dif > 0 else 'falta'} {money(abs(mp_dif))}. "
+                                f"Pantalla: QR {money(qr)} + transf. {money(tr)} + deb/cred {money(oth)}; cierre: {money(real_mp)}.")
             for e in exps:
                 if not (e.note or "").strip():
                     findings.append(f"{name}: egreso de {money(e.amount)} ({escape(e.category)}) sin nota.")
@@ -329,22 +337,28 @@ def register_cierre_routes(app, *, login_required, current_user, Shift, ShiftClo
                 return "-" if v is None else (f"<b style='color:{'#b42318' if v < 0 else '#b45309'}'>{money(v)}</b>" if v else "0")
             out.append(f"<tr><td>{name}<br><small>{escape(s.status or '')}</small></td><td class='r'>{money(opening)}</td>"
                        f"<td class='r'>{money(cash)}</td><td class='r'>{money(eg)}<br><small>{eg_txt}</small></td>"
-                       f"<td class='r'>{money(expected)}</td><td class='r'>{money(real_cash) if real_cash is not None else '-'}</td>"
+                       f"<td class='r'>{money(expected)}</td><td class='r'>{money(real_cash) if real_cash is not None else '-'}<br><small>retiro {money(retiro) if retiro is not None else '-'}</small></td>"
                        f"<td class='r'>{cell(dif)}</td><td class='r'>{money(end) if end is not None else '-'}</td>"
                        f"<td class='r'>{money(qr)}</td><td class='r'>{money(tr)}</td><td class='r'>{money(oth)}</td>"
                        f"<td class='r'>{money(real_mp) if real_mp is not None else '-'}</td><td class='r'>{cell(mp_dif)}</td>"
                        f"<td>{escape(why) or '-'}</td></tr>")
         # ventas fuera de turno o sin turno
         days_with_shift = {(s.day, s.turn) for s in shifts}
+        orphan = {}
         for x in sales:
             if x.status == "OK" and x.channel not in _INT and x.payment in ("EFECTIVO", "MP", "MP_TRANSF", "MP_DEB", "MP_CRED"):
                 k = (x.day, "MORNING" if _in_turn(x.created_at, "MORNING") else "AFTERNOON")
                 if k not in days_with_shift:
-                    findings.append(f"{x.day.strftime('%d/%m')}: venta de {money(x.total)} ({x.payment}) sin turno de caja ese dia/horario.")
+                    o = orphan.setdefault(k, [0, 0])
+                    o[0] += 1
+                    o[1] += int(x.total or 0)
+        for (dy, tn), (n_, tt) in sorted(orphan.items()):
+            findings.append(f"{dy.strftime('%d/%m')} {TURN_NAMES.get(tn, tn)}: {n_} venta(s) por {money(tt)} sin turno de caja abierto. "
+                            "Esas ventas no entran en ningun cierre.")
         voided = [x for x in sales if x.status != "OK"]
         if voided:
             findings.append(f"Ventas anuladas en el periodo: {len(voided)} por {money(sum(int(x.total or 0) for x in voided))}.")
-        head = ("<tr><th>Turno</th><th>Apertura</th><th>Ventas efectivo</th><th>Egresos</th><th>Esperado</th><th>Contado</th>"
+        head = ("<tr><th>Turno</th><th>Apertura</th><th>Ventas efectivo</th><th>Egresos</th><th>Esperado</th><th>Contado real</th>"
                 "<th>Dif. efectivo</th><th>Queda en caja</th><th>MP QR</th><th>MP transf.</th><th>MP deb/cred</th>"
                 "<th>MP real (cierre)</th><th>Dif. MP</th><th>Motivos</th></tr>")
         foot = (f"<tr><th>Total</th><th></th><th class='r'>{money(tot['cash'])}</th><th class='r'>{money(tot['eg'])}</th><th></th><th></th>"
@@ -356,7 +370,7 @@ def register_cierre_routes(app, *, login_required, current_user, Shift, ShiftClo
                 f"<h3>Que surge</h3><ul>{fl}</ul><div style='overflow-x:auto'><table class='t'>{head}{''.join(out)}{foot}</table></div>"
                 "<p style='font-size:12px;color:#555'>Esperado = apertura + ventas en efectivo - egresos. "
                 "Apertura debe ser igual a lo que quedo en caja el turno anterior. "
-                "MP real es un solo numero en el cierre: se compara contra QR + transferencia + debito/credito de la pantalla. "
+                "Contado real = lo retirado + lo que queda en caja. MP real es un solo numero en el cierre: se compara contra QR + transferencia + debito/credito de la pantalla. "
                 "PedidosYa, Rappi y BNA no se incluyen.</p>")
         return render_template_string(
             "<!doctype html><meta charset='utf-8'><meta name='viewport' content='width=device-width, initial-scale=1'>"
