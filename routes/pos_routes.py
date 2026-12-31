@@ -248,7 +248,7 @@ tr.disc td{color:#15803d;font-weight:700;}
   <div class="pay" id="pay"></div>
   <div class="msg" id="msg"></div>
   <hr>
-  <b>Hoy</b> <span class="muted" id="sum-count"></span> · <a href="{{ url_for('pos_report') }}">ver resumen</a>
+  <b>Hoy</b> <span class="muted" id="sum-count"></span> · <a href="{{ url_for('pos_report') }}">ver resumen y otros días</a>
   <table class="sum" id="sum"></table>
   <details style="margin-top:8px;"{% if manager %} open{% endif %}><summary>Últimas ventas{% if manager %} (Anular){% endif %}</summary>
     <table class="cart" style="font-size:12px;">
@@ -663,7 +663,9 @@ REPORT_HTML = """
 </style></head>
 <body>
 <div class="noprint"><a href="{{ url_for('pos_index') }}">&larr; Volver a Ventas</a>
-  <form method="get" style="display:inline;margin-left:10px;">Día <input type="date" name="d" value="{{ day }}"> <button class="btn">Ver</button></form>
+  <a class="btn" style="margin-left:10px;" href="{{ url_for('pos_report', d=prev_day) }}">&lt; Día anterior</a>
+  <form method="get" style="display:inline;">Día <input type="date" name="d" value="{{ day }}" onchange="this.form.submit()"> <button class="btn">Ver</button></form>
+  <a class="btn" href="{{ url_for('pos_report', d=next_day) }}">Día siguiente &gt;</a>
   <button class="btn" type="button" onclick="window.print()">🖨 Imprimir / PDF</button></div>
 <h2>Resumen de ventas · {{ day_txt }}</h2>
 <div class="note">Informe de prueba: sale de las ventas cargadas en esta pantalla. Todavía no reemplaza al cierre de caja.
@@ -1233,7 +1235,8 @@ def register_pos_routes(app, *, login_required, current_user, BASE_CSS, attendan
             day = local_today()
         r = sales_report(day)
         return render_template_string(REPORT_HTML, base_css=BASE_CSS, r=r, day=day.isoformat(),
-                                      day_txt=day.strftime("%d/%m/%Y"), payments=PAYMENTS, channels=CHANNELS,
+                                      day_txt=day.strftime("%d/%m/%Y"), prev_day=(day - timedelta(days=1)).isoformat(),
+                                      next_day=(day + timedelta(days=1)).isoformat(), payments=PAYMENTS, channels=CHANNELS,
                                       money=lambda v: "$ " + f"{int(round(v or 0)):,}".replace(",", "."),
                                       manager=can_manage_attendance(_me()), hhmm=_hhmm)
 
