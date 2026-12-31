@@ -932,6 +932,40 @@ REAL_LABELS = {
 }
 
 
+
+FULL_DAY_NOVELTIES = ('Inasistencia', 'Vacaciones', 'Delivery', 'Examen', 'Licencia paga')
+MINUTE_NOVELTIES = ('Razones particulares', 'Enfermedad')
+
+
+def covered_by_novelty(minutes: int, issues: list) -> list:
+    """Descuenta los minutos de la novedad de los avisos, en orden."""
+    left = max(0, int(minutes or 0))
+    out = []
+    for value in issues:
+        value = int(value or 0)
+        used = min(left, value)
+        left -= used
+        out.append(value - used)
+    return out
+
+
+def detail_early_exit_warning(attendance_service, row, exp, vac=False) -> str:
+    nov = (row.novelty or '').strip()
+    if vac or nov in FULL_DAY_NOVELTIES:
+        return ''
+    tardy_m = attendance_service.segment_tardy_minutes(row.morning_in or '', exp.get('morning_in'))
+    exit_m = attendance_service.segment_early_exit_minutes(row.morning_out or '', exp.get('morning_out'))
+    tardy_a = attendance_service.segment_tardy_minutes(row.afternoon_in or '', exp.get('afternoon_in'))
+    exit_a = attendance_service.segment_early_exit_minutes(row.afternoon_out or '', exp.get('afternoon_out'))
+    if nov in MINUTE_NOVELTIES:
+        _t, exit_m, _t2, exit_a = covered_by_novelty(int(row.novelty_minutes or 0), [tardy_m, exit_m, tardy_a, exit_a])
+    parts = []
+    if exit_m:
+        parts.append(f'Ma\u00f1ana: {exit_m} min')
+    if exit_a:
+        parts.append(f'Tarde: {exit_a} min')
+    return ' / '.join(parts)
+
 def _exit_source(mark, real, planned, preset):
     """Salida: solo se muestra si no coincide con el horario."""
     real = (real or '').strip()
@@ -1700,6 +1734,21 @@ def register_attendance_routes(
                 exp.get('afternoon_out'),
             )
 
+            # Una novedad cargada justifica la tardanza o la salida:
+            # las de dia completo borran el aviso y las de minutos
+            # (Razones particulares, Enfermedad) descuentan sus minutos.
+            _nov = (row.novelty or '').strip()
+            if vac or _nov in FULL_DAY_NOVELTIES:
+                morning_tardy_min = afternoon_tardy_min = 0
+                morning_early_exit_min = afternoon_early_exit_min = 0
+            elif _nov in MINUTE_NOVELTIES:
+                (morning_tardy_min, morning_early_exit_min,
+                 afternoon_tardy_min, afternoon_early_exit_min) = covered_by_novelty(
+                    int(row.novelty_minutes or 0),
+                    [morning_tardy_min, morning_early_exit_min,
+                     afternoon_tardy_min, afternoon_early_exit_min],
+                )
+
             morning_issues = []
             if morning_tardy_min:
                 morning_issues.append(f'{morning_tardy_min} min tarde')
@@ -2087,22 +2136,9 @@ def register_attendance_routes(
             layout=attendance_service.turn_layout(exp),
             exp=exp,
             worked_time=attendance_service.fmt_minutes(calc['total_worked_min']),
-            early_exit_warning=(
-                ' / '.join(
-                    part for part in [
-                        (
-                            f'Mañana: {attendance_service.segment_early_exit_minutes(row.morning_out or "", exp.get("morning_out"))} min'
-                            if attendance_service.segment_early_exit_minutes(row.morning_out or "", exp.get("morning_out"))
-                            else ''
-                        ),
-                        (
-                            f'Tarde: {attendance_service.segment_early_exit_minutes(row.afternoon_out or "", exp.get("afternoon_out"))} min'
-                            if attendance_service.segment_early_exit_minutes(row.afternoon_out or "", exp.get("afternoon_out"))
-                            else ''
-                        ),
-                    ]
-                    if part
-                )
+            early_exit_warning=detail_early_exit_warning(
+                attendance_service, row, exp,
+                vac=attendance_service.is_vacation(emp_name, day_obj),
             ),
             novelty=(row.novelty or ''),
             novelty_value=novelty_value,
