@@ -89,6 +89,8 @@ p = c.post(f"/caja/shift/{sid}/cierre", data=dict(form2, prueba="1", r_MP="1", w
 assert "prueba: no se guardó nada" in p, p[-1500:]
 tr = c.get("/caja/pruebas-cierre").get_data(as_text=True)
 assert "<details" in tr and "contado" in tr, tr[-800:]
+au = c.get("/caja/auditoria?desde=2020-01-01").get_data(as_text=True)
+assert "Auditoria de caja" in au and "Que surge" in au, au[-800:]
 with app.app_context():
     assert A.db.session.get(Shift, sid).sales_mp == 10000 and ShiftClose.query.filter_by(shift_id=sid).count() == 1
 assert "Probar con el turno" in c.get("/ventas/cierre").get_data(as_text=True)

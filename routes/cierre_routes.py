@@ -177,7 +177,7 @@ NO_SHIFT_HTML = """
 <p>{% for t, name in turns %}<a class="btn" href="{{ url_for('open_shift', turn=t, d=today) }}">Abrir turno {{ name }}</a> {% endfor %}</p>
 {% if closed %}<h3>🧪 Probar el cierre sin guardar</h3>
 <div class="muted">Estos turnos ya están cerrados. Podés probar el cierre nuevo con ellos: no cambia ningún dato.</div>
-<p>{% for c in closed %}<a class="btn2" href="{{ url_for('shift_cierre', id=c.id, prueba=1) }}">Probar con el turno {{ c.name }}</a> {% endfor %}</p>{% endif %}<p><a href="/caja/pruebas-cierre">Ver registro de pruebas de cierre</a></p>
+<p>{% for c in closed %}<a class="btn2" href="{{ url_for('shift_cierre', id=c.id, prueba=1) }}">Probar con el turno {{ c.name }}</a> {% endfor %}</p>{% endif %}<p><a href="/caja/pruebas-cierre">Ver registro de pruebas de cierre</a> · <a href="/caja/auditoria">Auditoría de caja</a></p>
 </body></html>
 """
 
@@ -243,6 +243,126 @@ def register_cierre_routes(app, *, login_required, current_user, Shift, ShiftClo
                                       "<p>Registro de las pruebas hechas con 'Probar el cierre sin guardar'.</p>{{ body|safe }}",
                                       base_css=BASE_CSS, body=body)
 
+    @app.route("/caja/auditoria", endpoint="cash_audit")
+    @login_required
+    def cash_audit():
+        """Auditoria de efectivo y Mercado Pago (QR y transferencia) por turno, con egresos y cadena de caja."""
+        import json as _json
+        from datetime import date as _date, timedelta as _td
+        from html import escape
+        from models.caja import ShiftAudit
+        from models.pos import PosSale
+        from services.cierre_service import _in_turn
+        from services.pos_service import INTERNAL_CHANNELS as _INT, ensure_tables as _ens
+        me = current_user()
+        if not me or me.role != "admin":
+            return "Solo administradores.", 403
+        _ens()
+        ShiftAuditStore.ensure()
+        today = local_today()
+        try:
+            d1 = _date.fromisoformat((request.args.get("desde") or "")[:10])
+        except ValueError:
+            d1 = _date(2026, 12, 28)
+        try:
+            d2 = _date.fromisoformat((request.args.get("hasta") or "")[:10])
+        except ValueError:
+            d2 = today
+        shifts = Shift.query.filter(Shift.day >= d1, Shift.day <= d2).order_by(Shift.day.asc(), Shift.turn.desc()).all()
+        sales = PosSale.query.filter(PosSale.day >= d1, PosSale.day <= d2).all()
+        out, findings, prev_end = [], [], None
+        tot = dict(cash=0, qr=0, tr=0, oth=0, eg=0, dif=0)
+        for s in shifts:
+            name = f"{s.day.strftime('%d/%m')} {TURN_NAMES.get(s.turn, s.turn)}"
+            ss = [x for x in sales if x.day == s.day and x.status == "OK" and x.channel not in _INT
+                  and _in_turn(x.created_at, s.turn)]
+            def sm(*pm):
+                return sum(int(x.total or 0) for x in ss if x.payment in pm)
+            cash, qr, tr = sm("EFECTIVO"), sm("MP"), sm("MP_TRANSF")
+            oth = sm("MP_DEB", "MP_CRED")
+            exps = CashExpense.query.filter_by(shift_id=s.id).all()
+            eg = sum(int(e.amount or 0) for e in exps)
+            opening = int(s.opening_cash or 0)
+            expected = opening + cash - eg
+            au = ShiftAudit.query.filter_by(shift_id=s.id).first()
+            cl = ShiftClose.query.filter_by(shift_id=s.id).order_by(ShiftClose.id.desc()).first()
+            real_cash = real_mp = None
+            why = ""
+            if au is not None:
+                rows = {r["key"]: r for r in _json.loads(au.rows_json or "[]")}
+                real_cash = rows.get("EFECTIVO", {}).get("real")
+                real_mp = rows.get("MP", {}).get("real")
+                why = "; ".join(v for v in _json.loads(au.reasons_json or "{}").values() if v)
+            dif = (real_cash - expected) if real_cash is not None else None
+            mp_dif = (real_mp - (qr + tr + oth)) if real_mp is not None else None
+            end = int(cl.ending_cash) if cl is not None and cl.ending_cash is not None else None
+            if s.status != "CLOSED":
+                findings.append(f"{name}: el turno sigue abierto.")
+            elif au is None:
+                findings.append(f"{name}: cerrado sin detalle de auditoria (cierre viejo o hecho por otra via).")
+            if prev_end is not None and opening != prev_end:
+                findings.append(f"{name}: abrio con {money(opening)} y el turno anterior dejo {money(prev_end)} "
+                                f"(salto de {money(opening - prev_end)}).")
+            if dif:
+                findings.append(f"{name}: efectivo {'sobra' if dif > 0 else 'falta'} {money(abs(dif))}.")
+            if mp_dif:
+                findings.append(f"{name}: MP {'sobra' if mp_dif > 0 else 'falta'} {money(abs(mp_dif))} "
+                                f"(pantalla QR {money(qr)} + transf. {money(tr)}).")
+            for e in exps:
+                if not (e.note or "").strip():
+                    findings.append(f"{name}: egreso de {money(e.amount)} ({escape(e.category)}) sin nota.")
+            seen = {}
+            for e in exps:
+                seen[(e.category, e.amount)] = seen.get((e.category, e.amount), 0) + 1
+            for (c, a_), n_ in seen.items():
+                if n_ > 1:
+                    findings.append(f"{name}: egreso repetido {n_} veces ({escape(c)} {money(a_)}).")
+            if end is not None:
+                prev_end = end
+            elif au is not None:
+                prev_end = None
+            tot["cash"] += cash; tot["qr"] += qr; tot["tr"] += tr; tot["oth"] += oth; tot["eg"] += eg
+            tot["dif"] += dif or 0
+            eg_txt = "<br>".join(f"{escape(e.category)} {money(e.amount)}" + (f" · {escape(e.note)}" if e.note else "")
+                                 for e in exps) or "-"
+            def cell(v):
+                return "-" if v is None else (f"<b style='color:{'#b42318' if v < 0 else '#b45309'}'>{money(v)}</b>" if v else "0")
+            out.append(f"<tr><td>{name}<br><small>{escape(s.status or '')}</small></td><td class='r'>{money(opening)}</td>"
+                       f"<td class='r'>{money(cash)}</td><td class='r'>{money(eg)}<br><small>{eg_txt}</small></td>"
+                       f"<td class='r'>{money(expected)}</td><td class='r'>{money(real_cash) if real_cash is not None else '-'}</td>"
+                       f"<td class='r'>{cell(dif)}</td><td class='r'>{money(end) if end is not None else '-'}</td>"
+                       f"<td class='r'>{money(qr)}</td><td class='r'>{money(tr)}</td><td class='r'>{money(oth)}</td>"
+                       f"<td class='r'>{money(real_mp) if real_mp is not None else '-'}</td><td class='r'>{cell(mp_dif)}</td>"
+                       f"<td>{escape(why) or '-'}</td></tr>")
+        # ventas fuera de turno o sin turno
+        days_with_shift = {(s.day, s.turn) for s in shifts}
+        for x in sales:
+            if x.status == "OK" and x.channel not in _INT and x.payment in ("EFECTIVO", "MP", "MP_TRANSF", "MP_DEB", "MP_CRED"):
+                k = (x.day, "MORNING" if _in_turn(x.created_at, "MORNING") else "AFTERNOON")
+                if k not in days_with_shift:
+                    findings.append(f"{x.day.strftime('%d/%m')}: venta de {money(x.total)} ({x.payment}) sin turno de caja ese dia/horario.")
+        voided = [x for x in sales if x.status != "OK"]
+        if voided:
+            findings.append(f"Ventas anuladas en el periodo: {len(voided)} por {money(sum(int(x.total or 0) for x in voided))}.")
+        head = ("<tr><th>Turno</th><th>Apertura</th><th>Ventas efectivo</th><th>Egresos</th><th>Esperado</th><th>Contado</th>"
+                "<th>Dif. efectivo</th><th>Queda en caja</th><th>MP QR</th><th>MP transf.</th><th>MP deb/cred</th>"
+                "<th>MP real (cierre)</th><th>Dif. MP</th><th>Motivos</th></tr>")
+        foot = (f"<tr><th>Total</th><th></th><th class='r'>{money(tot['cash'])}</th><th class='r'>{money(tot['eg'])}</th><th></th><th></th>"
+                f"<th class='r'>{money(tot['dif'])}</th><th></th><th class='r'>{money(tot['qr'])}</th><th class='r'>{money(tot['tr'])}</th>"
+                f"<th class='r'>{money(tot['oth'])}</th><th></th><th></th><th></th></tr>")
+        fl = "".join(f"<li>{f}</li>" for f in findings) or "<li>Sin hallazgos.</li>"
+        body = (f"<form method='get'>Desde <input type='date' name='desde' value='{d1.isoformat()}'> hasta "
+                f"<input type='date' name='hasta' value='{d2.isoformat()}'> <button class='btn'>Ver</button></form>"
+                f"<h3>Que surge</h3><ul>{fl}</ul><div style='overflow-x:auto'><table class='t'>{head}{''.join(out)}{foot}</table></div>"
+                "<p style='font-size:12px;color:#555'>Esperado = apertura + ventas en efectivo - egresos. "
+                "Apertura debe ser igual a lo que quedo en caja el turno anterior. "
+                "MP real es un solo numero en el cierre: se compara contra QR + transferencia + debito/credito de la pantalla. "
+                "PedidosYa, Rappi y BNA no se incluyen.</p>")
+        return render_template_string(
+            "<!doctype html><meta charset='utf-8'><meta name='viewport' content='width=device-width, initial-scale=1'>"
+            "{{ base_css|safe }}<style>.t{border-collapse:collapse;font-size:13px;width:100%}.t th,.t td{border-bottom:1px solid #e5e5e5;"
+            "padding:5px 7px;text-align:left;vertical-align:top}.t .r{text-align:right;white-space:nowrap}small{color:#666}</style>"
+            "<a href='/ventas'>&larr; Volver</a><h2>Auditoria de caja</h2>{{ body|safe }}", base_css=BASE_CSS, body=body)
     @app.route("/ventas/cierre", endpoint="pos_cierre")
     @login_required
     def pos_cierre():
